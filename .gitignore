@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.tmp
+
+# Build outputs
+overlay/*.exe
+overlay/*.pdb
+*.cer
+*.pfx
+
+# Local user data
+config.json
+state.json
+cmd.json
+qr_login.png
+install_result.txt
