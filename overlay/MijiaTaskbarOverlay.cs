@@ -150,8 +150,24 @@ namespace MijiaTaskbarOverlay
 
     internal sealed class SlotLayout
     {
+        public bool? enabled { get; set; }
         public string top { get; set; }
         public string bottom { get; set; }
+
+        public bool IsEnabled()
+        {
+            return !enabled.HasValue || enabled.Value;
+        }
+
+        public SlotLayout Clone()
+        {
+            return new SlotLayout
+            {
+                enabled = IsEnabled(),
+                top = string.IsNullOrEmpty(top) ? "none" : top,
+                bottom = string.IsNullOrEmpty(bottom) ? "none" : bottom,
+            };
+        }
     }
 
     internal sealed class CustomSourceConfig
@@ -208,9 +224,8 @@ namespace MijiaTaskbarOverlay
         {
             return new List<SlotLayout>
             {
-                new SlotLayout { top = "mijia_plug_power",     bottom = "local_gpu_temp" },
-                new SlotLayout { top = "mijia_plug_today_kwh", bottom = "label_today_kwh" },
-                new SlotLayout { top = "mijia_air_mode",       bottom = "mijia_air_pm25" },
+                new SlotLayout { enabled = true, top = "mijia_plug_power",     bottom = "local_gpu_temp" },
+                new SlotLayout { enabled = true, top = "mijia_plug_today_kwh", bottom = "label_today_kwh" },
             };
         }
 
@@ -255,25 +270,31 @@ namespace MijiaTaskbarOverlay
 
         public void Normalize()
         {
-            if (slot_layouts == null || slot_layouts.Count != 3)
+            if (slot_layouts == null || slot_layouts.Count < 1)
             {
-                if (slots != null && slots.Count == 3)
+                if (slots != null && slots.Count > 0)
                 {
-                    slot_layouts = new List<SlotLayout>
+                    slot_layouts = new List<SlotLayout>();
+                    foreach (var s in slots)
                     {
-                        MigrateLegacySlot(slots[0]),
-                        MigrateLegacySlot(slots[1]),
-                        MigrateLegacySlot(slots[2]),
-                    };
+                        var ml = MigrateLegacySlot(s);
+                        ml.enabled = true;
+                        slot_layouts.Add(ml);
+                    }
                 }
                 else
                 {
                     slot_layouts = CreateDefaultLayouts();
                 }
             }
-            for (int i = 0; i < 3; i++)
+            if (slot_layouts.Count > 6)
             {
-                if (slot_layouts[i] == null) slot_layouts[i] = new SlotLayout { top = "none", bottom = "none" };
+                slot_layouts = slot_layouts.GetRange(0, 6);
+            }
+            for (int i = 0; i < slot_layouts.Count; i++)
+            {
+                if (slot_layouts[i] == null) slot_layouts[i] = new SlotLayout { enabled = true, top = "none", bottom = "none" };
+                if (!slot_layouts[i].enabled.HasValue) slot_layouts[i].enabled = true;
                 if (string.IsNullOrEmpty(slot_layouts[i].top)) slot_layouts[i].top = "none";
                 if (string.IsNullOrEmpty(slot_layouts[i].bottom)) slot_layouts[i].bottom = "none";
             }
@@ -744,7 +765,7 @@ namespace MijiaTaskbarOverlay
 
         private int CalcSlotBaseWidth(SlotLayout layout)
         {
-            if (layout == null) return 0;
+            if (layout == null || !layout.IsEnabled()) return 0;
             int wTop = MetricCatalog.Find(layout.top).BaseWidth;
             int wBot = MetricCatalog.Find(layout.bottom).BaseWidth;
             return Math.Max(wTop, wBot);
@@ -1349,7 +1370,7 @@ namespace MijiaTaskbarOverlay
             bool light = IsLightTaskbar();
             var sbKey = new StringBuilder();
             sbKey.Append(light).Append('|');
-            foreach (var sl in Config.slot_layouts) sbKey.Append(sl.top).Append('+').Append(sl.bottom).Append(',');
+            foreach (var sl in Config.slot_layouts) sbKey.Append(sl.IsEnabled() ? "1:" : "0:").Append(sl.top).Append('+').Append(sl.bottom).Append(',');
             sbKey.Append('|').Append(State.power.HasValue ? ((int)Math.Round(State.power.Value)).ToString() : "-");
             sbKey.Append('|').Append(State.plug_on).Append('|').Append(State.plug_temp);
             sbKey.Append('|').Append(State.today_kwh.HasValue ? State.today_kwh.Value.ToString("F2") : "-");
@@ -1696,14 +1717,24 @@ namespace MijiaTaskbarOverlay
             new SourceTypeItem { Key = "http_json",  Label = "HTTP / JSON 接口 (GET URL)" },
         };
 
+        private sealed class SlotRowControls
+        {
+            public CheckBox Check;
+            public ComboBox Top;
+            public ComboBox Bottom;
+            public Button RemoveBtn;
+        }
+
         private readonly OverlayForm _owner;
         private readonly TabControl _tabs = new TabControl();
 
-        // Tab 1: 三栏上下行方案
+        // Tab 1: 动态栏位上下行方案
         private readonly ComboBox _cbPlug = new ComboBox();
         private readonly ComboBox _cbAir = new ComboBox();
-        private readonly ComboBox[] _cbTop = new ComboBox[3];
-        private readonly ComboBox[] _cbBot = new ComboBox[3];
+        private readonly Panel _slotsPanel = new Panel();
+        private readonly Button _btnAddSlot = new Button();
+        private readonly List<SlotLayout> _editLayouts = new List<SlotLayout>();
+        private readonly List<SlotRowControls> _slotRows = new List<SlotRowControls>();
 
         // Tab 2: 自定义数据来源渠道 (custom_1..3)
         private readonly List<CustomSourceConfig> _editSources = new List<CustomSourceConfig>();
@@ -1732,16 +1763,25 @@ namespace MijiaTaskbarOverlay
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = true;
-            Size = new Size(600, 485);
+            Size = new Size(620, 505);
             Font = new Font("Microsoft YaHei UI", 9f);
+
+            foreach (var sl in _owner.Config.slot_layouts)
+            {
+                _editLayouts.Add(sl.Clone());
+            }
+            if (_editLayouts.Count == 0)
+            {
+                _editLayouts.AddRange(HubConfig.CreateDefaultLayouts());
+            }
 
             foreach (var cs in _owner.Config.custom_sources)
             {
                 _editSources.Add(cs.Clone());
             }
 
-            _tabs.SetBounds(14, 12, 558, 382);
-            var tabLayout = new TabPage("三栏上下行显示方案");
+            _tabs.SetBounds(14, 12, 578, 404);
+            var tabLayout = new TabPage("栏位上下行显示方案");
             var tabSources = new TabPage("自定义数据来源渠道 (1-3)");
             _tabs.TabPages.Add(tabLayout);
             _tabs.TabPages.Add(tabSources);
@@ -1750,7 +1790,8 @@ namespace MijiaTaskbarOverlay
                 if (_tabs.SelectedIndex == 0)
                 {
                     SaveCurrentCsUi();
-                    RefreshMetricDropdownLabels();
+                    SyncLayoutsFromUi();
+                    RebuildSlotRows();
                 }
             };
             Controls.Add(_tabs);
@@ -1758,7 +1799,7 @@ namespace MijiaTaskbarOverlay
             BuildLayoutTab(tabLayout);
             BuildSourcesTab(tabSources);
 
-            var btnRefreshDevs = new Button { Text = "刷新米家设备", Left = 16, Top = 406, Width = 112, Height = 32 };
+            var btnRefreshDevs = new Button { Text = "刷新米家设备", Left = 16, Top = 426, Width = 112, Height = 32 };
             btnRefreshDevs.Click += (s, e) =>
             {
                 _owner.SendCommand("{\"action\":\"refresh_devices\"}");
@@ -1767,21 +1808,17 @@ namespace MijiaTaskbarOverlay
             };
             Controls.Add(btnRefreshDevs);
 
-            var btnSave = new Button { Text = "保存并生效", Left = 368, Top = 406, Width = 100, Height = 32 };
+            var btnSave = new Button { Text = "保存并生效", Left = 388, Top = 426, Width = 100, Height = 32 };
             btnSave.Click += (s, e) =>
             {
                 SaveCurrentCsUi();
+                SyncLayoutsFromUi();
                 var plugSel = _cbPlug.SelectedItem as MijiaDeviceItem;
                 var airSel = _cbAir.SelectedItem as MijiaDeviceItem;
                 _owner.Config.plug_did = plugSel != null ? plugSel.did : "";
                 _owner.Config.air_did = airSel != null ? airSel.did : "";
-                for (int i = 0; i < 3; i++)
-                {
-                    var topOpt = _cbTop[i].SelectedItem as MetricCatalog.MetricOption;
-                    var botOpt = _cbBot[i].SelectedItem as MetricCatalog.MetricOption;
-                    _owner.Config.slot_layouts[i].top = topOpt != null ? topOpt.Key : "none";
-                    _owner.Config.slot_layouts[i].bottom = botOpt != null ? botOpt.Key : "none";
-                }
+                _owner.Config.slot_layouts = new List<SlotLayout>();
+                foreach (var sl in _editLayouts) _owner.Config.slot_layouts.Add(sl.Clone());
                 _owner.Config.custom_sources = _editSources;
                 _owner.SaveConfigAndReloadBackend(true);
                 DialogResult = DialogResult.OK;
@@ -1789,7 +1826,7 @@ namespace MijiaTaskbarOverlay
             };
             Controls.Add(btnSave);
 
-            var btnCancel = new Button { Text = "取消", Left = 478, Top = 406, Width = 92, Height = 32 };
+            var btnCancel = new Button { Text = "取消", Left = 498, Top = 426, Width = 92, Height = 32 };
             btnCancel.Click += (s, e) => Close();
             Controls.Add(btnCancel);
 
@@ -1799,74 +1836,180 @@ namespace MijiaTaskbarOverlay
 
         private void BuildLayoutTab(TabPage page)
         {
-            int y = 14;
+            int y = 12;
             page.Controls.Add(new Label { Text = "绑定智能插座：", Left = 14, Top = y + 4, Width = 105 });
-            _cbPlug.SetBounds(122, y, 412, 26);
+            _cbPlug.SetBounds(122, y, 432, 26);
             _cbPlug.DropDownStyle = ComboBoxStyle.DropDownList;
             page.Controls.Add(_cbPlug);
 
-            y += 34;
+            y += 32;
             page.Controls.Add(new Label { Text = "绑定空气净化器：", Left = 14, Top = y + 4, Width = 105 });
-            _cbAir.SetBounds(122, y, 412, 26);
+            _cbAir.SetBounds(122, y, 432, 26);
             _cbAir.DropDownStyle = ComboBoxStyle.DropDownList;
             page.Controls.Add(_cbAir);
 
-            y += 40;
-            page.Controls.Add(new Label { Text = "快捷方案：", Left = 14, Top = y + 5, Width = 78 });
-            var btnP1 = new Button { Text = "默认三栏 (功率/电量/净化)", Left = 96, Top = y, Width = 165, Height = 27 };
-            btnP1.Click += (s, e) => ApplyPreset(
-                "mijia_plug_power", "local_gpu_temp",
-                "mijia_plug_today_kwh", "label_today_kwh",
-                "mijia_air_mode", "mijia_air_pm25");
+            y += 38;
+            page.Controls.Add(new Label { Text = "快捷方案：", Left = 14, Top = y + 5, Width = 74 });
+            var btnP1 = new Button { Text = "默认两栏", Left = 92, Top = y, Width = 92, Height = 27 };
+            btnP1.Click += (s, e) => ApplyPresetLayouts(new List<SlotLayout>
+            {
+                new SlotLayout { enabled = true, top = "mijia_plug_power", bottom = "local_gpu_temp" },
+                new SlotLayout { enabled = true, top = "mijia_plug_today_kwh", bottom = "label_today_kwh" },
+            });
             page.Controls.Add(btnP1);
 
-            var btnP2 = new Button { Text = "功耗 + 本机硬件", Left = 269, Top = y, Width = 128, Height = 27 };
-            btnP2.Click += (s, e) => ApplyPreset(
-                "mijia_plug_power", "local_gpu_temp",
-                "local_cpu_load", "local_mem_load",
-                "mijia_plug_today_kwh", "label_today_kwh");
+            var btnP2 = new Button { Text = "经典三栏 (+净化器)", Left = 192, Top = y, Width = 142, Height = 27 };
+            btnP2.Click += (s, e) => ApplyPresetLayouts(new List<SlotLayout>
+            {
+                new SlotLayout { enabled = true, top = "mijia_plug_power", bottom = "local_gpu_temp" },
+                new SlotLayout { enabled = true, top = "mijia_plug_today_kwh", bottom = "label_today_kwh" },
+                new SlotLayout { enabled = true, top = "mijia_air_mode", bottom = "mijia_air_pm25" },
+            });
             page.Controls.Add(btnP2);
 
-            var btnP3 = new Button { Text = "功耗 + 空气环境", Left = 405, Top = y, Width = 129, Height = 27 };
-            btnP3.Click += (s, e) => ApplyPreset(
-                "mijia_plug_power", "local_gpu_temp",
-                "mijia_air_mode", "mijia_air_pm25",
-                "mijia_air_temp", "mijia_air_humidity");
+            var btnP3 = new Button { Text = "功耗 + 本机硬件", Left = 342, Top = y, Width = 114, Height = 27 };
+            btnP3.Click += (s, e) => ApplyPresetLayouts(new List<SlotLayout>
+            {
+                new SlotLayout { enabled = true, top = "mijia_plug_power", bottom = "local_gpu_temp" },
+                new SlotLayout { enabled = true, top = "local_cpu_load", bottom = "local_mem_load" },
+                new SlotLayout { enabled = true, top = "mijia_plug_today_kwh", bottom = "label_today_kwh" },
+            });
             page.Controls.Add(btnP3);
 
-            y += 42;
-            page.Controls.Add(new Label { Text = "栏位", Left = 14, Top = y, Width = 54, ForeColor = Color.DimGray });
-            page.Controls.Add(new Label { Text = "上行显示数据（主数值）", Left = 74, Top = y, Width = 220, ForeColor = Color.DimGray });
-            page.Controls.Add(new Label { Text = "下行显示数据（副数值）", Left = 310, Top = y, Width = 220, ForeColor = Color.DimGray });
-
-            y += 24;
-            var opts = MetricCatalog.BuildOptionsWithCustomNames(_editSources);
-            for (int i = 0; i < 3; i++)
+            _btnAddSlot.Text = "+ 增加栏位";
+            _btnAddSlot.SetBounds(464, y, 90, 27);
+            _btnAddSlot.Click += (s, e) =>
             {
-                page.Controls.Add(new Label { Text = string.Format("第 {0} 栏", i + 1), Left = 14, Top = y + 5, Width = 54 });
+                SyncLayoutsFromUi();
+                if (_editLayouts.Count >= 6) return;
+                if (_editLayouts.Count == 2)
+                {
+                    _editLayouts.Add(new SlotLayout { enabled = true, top = "mijia_air_mode", bottom = "mijia_air_pm25" });
+                }
+                else
+                {
+                    _editLayouts.Add(new SlotLayout { enabled = true, top = "none", bottom = "none" });
+                }
+                RebuildSlotRows();
+            };
+            page.Controls.Add(_btnAddSlot);
 
-                var cbT = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                cbT.SetBounds(74, y, 224, 26);
-                foreach (var o in opts) cbT.Items.Add(o);
-                SelectMetric(cbT, _owner.Config.slot_layouts[i].top);
-                _cbTop[i] = cbT;
-                page.Controls.Add(cbT);
+            y += 38;
+            page.Controls.Add(new Label { Text = "启用 / 栏位", Left = 14, Top = y, Width = 84, ForeColor = Color.DimGray });
+            page.Controls.Add(new Label { Text = "上行显示数据（主数值）", Left = 104, Top = y, Width = 200, ForeColor = Color.DimGray });
+            page.Controls.Add(new Label { Text = "下行显示数据（副数值）", Left = 312, Top = y, Width = 200, ForeColor = Color.DimGray });
 
-                var cbB = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                cbB.SetBounds(310, y, 224, 26);
-                foreach (var o in opts) cbB.Items.Add(o);
-                SelectMetric(cbB, _owner.Config.slot_layouts[i].bottom);
-                _cbBot[i] = cbB;
-                page.Controls.Add(cbB);
-
-                y += 42;
-            }
+            y += 22;
+            _slotsPanel.SetBounds(10, y, 550, 174);
+            _slotsPanel.AutoScroll = true;
+            _slotsPanel.BorderStyle = BorderStyle.FixedSingle;
+            page.Controls.Add(_slotsPanel);
 
             page.Controls.Add(new Label
             {
-                Text = "说明：上下行均选「留空」时自动隐藏该栏；若只选一行则垂直居中显示。\r\n如需接入其他米家设备属性、本地文件或 HTTP 接口，请切换到上方「自定义数据来源渠道」页配置。",
-                Left = 14, Top = y + 6, Width = 524, Height = 44, ForeColor = Color.DimGray
+                Text = "提示：勾选左侧复选框即可快速显示/隐藏对应栏位；最多可添加 6 个栏位，单行非空时自动垂直居中。",
+                Left = 14, Top = y + 180, Width = 544, Height = 26, ForeColor = Color.DimGray
             });
+
+            RebuildSlotRows();
+        }
+
+        private void SyncLayoutsFromUi()
+        {
+            if (_slotRows.Count == 0) return;
+            var updated = new List<SlotLayout>();
+            for (int i = 0; i < _slotRows.Count; i++)
+            {
+                var r = _slotRows[i];
+                var topOpt = r.Top.SelectedItem as MetricCatalog.MetricOption;
+                var botOpt = r.Bottom.SelectedItem as MetricCatalog.MetricOption;
+                updated.Add(new SlotLayout
+                {
+                    enabled = r.Check.Checked,
+                    top = topOpt != null ? topOpt.Key : "none",
+                    bottom = botOpt != null ? botOpt.Key : "none",
+                });
+            }
+            _editLayouts.Clear();
+            _editLayouts.AddRange(updated);
+        }
+
+        private void RebuildSlotRows()
+        {
+            _slotsPanel.SuspendLayout();
+            _slotsPanel.Controls.Clear();
+            _slotRows.Clear();
+
+            var opts = MetricCatalog.BuildOptionsWithCustomNames(_editSources);
+            int y = 8;
+            for (int i = 0; i < _editLayouts.Count; i++)
+            {
+                int idx = i;
+                var sl = _editLayouts[i];
+
+                var chk = new CheckBox
+                {
+                    Text = string.Format("第 {0} 栏", i + 1),
+                    Checked = sl.IsEnabled(),
+                    Left = 6,
+                    Top = y + 3,
+                    Width = 76,
+                    Height = 22,
+                };
+
+                var cbT = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
+                cbT.SetBounds(86, y, 200, 26);
+                foreach (var o in opts) cbT.Items.Add(o);
+                SelectMetric(cbT, sl.top);
+
+                var cbB = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
+                cbB.SetBounds(294, y, 200, 26);
+                foreach (var o in opts) cbB.Items.Add(o);
+                SelectMetric(cbB, sl.bottom);
+
+                chk.CheckedChanged += (s, e) =>
+                {
+                    cbT.Enabled = chk.Checked;
+                    cbB.Enabled = chk.Checked;
+                };
+
+                var btnDel = new Button
+                {
+                    Text = "×",
+                    Left = 500,
+                    Top = y - 1,
+                    Width = 26,
+                    Height = 26,
+                    Enabled = _editLayouts.Count > 1,
+                };
+                btnDel.Click += (s, e) =>
+                {
+                    SyncLayoutsFromUi();
+                    if (_editLayouts.Count > 1 && idx >= 0 && idx < _editLayouts.Count)
+                    {
+                        _editLayouts.RemoveAt(idx);
+                        RebuildSlotRows();
+                    }
+                };
+
+                _slotsPanel.Controls.Add(chk);
+                _slotsPanel.Controls.Add(cbT);
+                _slotsPanel.Controls.Add(cbB);
+                _slotsPanel.Controls.Add(btnDel);
+
+                _slotRows.Add(new SlotRowControls { Check = chk, Top = cbT, Bottom = cbB, RemoveBtn = btnDel });
+                y += 38;
+            }
+
+            _btnAddSlot.Enabled = (_editLayouts.Count < 6);
+            _slotsPanel.ResumeLayout();
+        }
+
+        private void ApplyPresetLayouts(List<SlotLayout> preset)
+        {
+            _editLayouts.Clear();
+            foreach (var sl in preset) _editLayouts.Add(sl.Clone());
+            RebuildSlotRows();
         }
 
         private void BuildSourcesTab(TabPage page)
@@ -1973,35 +2116,6 @@ namespace MijiaTaskbarOverlay
                 Text = "示例：\r\n• 米家属性：目标填设备 DID（可从上方快速选设备），字段填属性名（如 temperature / relative-humidity）\r\n• 本地文件 / HTTP：目标填文件路径或 URL，JSON 字段填点路径（如 data.temp），纯文本则字段留空。",
                 Left = 14, Top = y, Width = 524, Height = 56, ForeColor = Color.DimGray
             });
-        }
-
-        private void ApplyPreset(string t1, string b1, string t2, string b2, string t3, string b3)
-        {
-            SelectMetric(_cbTop[0], t1); SelectMetric(_cbBot[0], b1);
-            SelectMetric(_cbTop[1], t2); SelectMetric(_cbBot[1], b2);
-            SelectMetric(_cbTop[2], t3); SelectMetric(_cbBot[2], b3);
-        }
-
-        private void RefreshMetricDropdownLabels()
-        {
-            var opts = MetricCatalog.BuildOptionsWithCustomNames(_editSources);
-            for (int i = 0; i < 3; i++)
-            {
-                var selT = _cbTop[i].SelectedItem as MetricCatalog.MetricOption;
-                var selB = _cbBot[i].SelectedItem as MetricCatalog.MetricOption;
-                string keyT = selT != null ? selT.Key : _owner.Config.slot_layouts[i].top;
-                string keyB = selB != null ? selB.Key : _owner.Config.slot_layouts[i].bottom;
-
-                _cbTop[i].Items.Clear();
-                _cbBot[i].Items.Clear();
-                foreach (var o in opts)
-                {
-                    _cbTop[i].Items.Add(o);
-                    _cbBot[i].Items.Add(o);
-                }
-                SelectMetric(_cbTop[i], keyT);
-                SelectMetric(_cbBot[i], keyB);
-            }
         }
 
         private void LoadCsToUi(int idx)
@@ -2312,10 +2426,19 @@ namespace MijiaTaskbarOverlay
         private readonly System.Windows.Forms.Timer _qrPollTimer = new System.Windows.Forms.Timer();
         private DateTime _lastQrLoadUtc = DateTime.MinValue;
 
+        private sealed class WizSlotRow
+        {
+            public CheckBox Check;
+            public ComboBox Top;
+            public ComboBox Bottom;
+        }
+
         private readonly ComboBox _cbPlug = new ComboBox();
         private readonly ComboBox _cbAir = new ComboBox();
-        private readonly ComboBox[] _cbTop = new ComboBox[3];
-        private readonly ComboBox[] _cbBot = new ComboBox[3];
+        private readonly Panel _wizSlotsPanel = new Panel();
+        private readonly Button _btnWizAddSlot = new Button();
+        private readonly List<SlotLayout> _wizLayouts = new List<SlotLayout>();
+        private readonly List<WizSlotRow> _wizRows = new List<WizSlotRow>();
 
         private readonly TrackBar _tbPos = new TrackBar();
         private readonly Label _lblPosVal = new Label();
@@ -2381,46 +2504,48 @@ namespace MijiaTaskbarOverlay
         private void InitStep1()
         {
             _panelStep1.SetBounds(22, 54, 510, 306);
-            int y = 6;
+            int y = 4;
             _panelStep1.Controls.Add(new Label { Text = "智能插座：", Left = 4, Top = y + 4, Width = 86 });
             _cbPlug.SetBounds(94, y, 408, 26);
             _cbPlug.DropDownStyle = ComboBoxStyle.DropDownList;
             _panelStep1.Controls.Add(_cbPlug);
 
-            y += 34;
+            y += 32;
             _panelStep1.Controls.Add(new Label { Text = "空气净化器：", Left = 4, Top = y + 4, Width = 86 });
             _cbAir.SetBounds(94, y, 408, 26);
             _cbAir.DropDownStyle = ComboBoxStyle.DropDownList;
             _panelStep1.Controls.Add(_cbAir);
 
-            y += 38;
-            _panelStep1.Controls.Add(new Label { Text = "上行（主数值）", Left = 68, Top = y, Width = 200, ForeColor = Color.DimGray });
-            _panelStep1.Controls.Add(new Label { Text = "下行（副数值）", Left = 288, Top = y, Width = 200, ForeColor = Color.DimGray });
+            y += 34;
+            _panelStep1.Controls.Add(new Label { Text = "启用/栏位", Left = 4, Top = y + 4, Width = 74, ForeColor = Color.DimGray });
+            _panelStep1.Controls.Add(new Label { Text = "上行（主数值）", Left = 84, Top = y + 4, Width = 170, ForeColor = Color.DimGray });
+            _panelStep1.Controls.Add(new Label { Text = "下行（副数值）", Left = 276, Top = y + 4, Width = 140, ForeColor = Color.DimGray });
 
-            y += 22;
-            var opts = MetricCatalog.BuildOptionsWithCustomNames(_owner.Config.custom_sources);
-            for (int i = 0; i < 3; i++)
+            _btnWizAddSlot.Text = "+ 增加栏位";
+            _btnWizAddSlot.SetBounds(418, y, 84, 25);
+            _btnWizAddSlot.Click += (s, e) =>
             {
-                _panelStep1.Controls.Add(new Label { Text = string.Format("第 {0} 栏", i + 1), Left = 4, Top = y + 4, Width = 58 });
+                SyncWizLayoutsFromUi();
+                if (_wizLayouts.Count >= 6) return;
+                if (_wizLayouts.Count == 2)
+                    _wizLayouts.Add(new SlotLayout { enabled = true, top = "mijia_air_mode", bottom = "mijia_air_pm25" });
+                else
+                    _wizLayouts.Add(new SlotLayout { enabled = true, top = "none", bottom = "none" });
+                RebuildWizSlotRows();
+            };
+            _panelStep1.Controls.Add(_btnWizAddSlot);
 
-                var cbT = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                cbT.SetBounds(68, y, 212, 26);
-                foreach (var o in opts) cbT.Items.Add(o);
-                SlotSettingsForm.SelectMetric(cbT, _owner.Config.slot_layouts[i].top);
-                _cbTop[i] = cbT;
-                _panelStep1.Controls.Add(cbT);
+            y += 28;
+            _wizSlotsPanel.SetBounds(2, y, 502, 162);
+            _wizSlotsPanel.AutoScroll = true;
+            _wizSlotsPanel.BorderStyle = BorderStyle.FixedSingle;
+            _panelStep1.Controls.Add(_wizSlotsPanel);
 
-                var cbB = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                cbB.SetBounds(288, y, 214, 26);
-                foreach (var o in opts) cbB.Items.Add(o);
-                SlotSettingsForm.SelectMetric(cbB, _owner.Config.slot_layouts[i].bottom);
-                _cbBot[i] = cbB;
-                _panelStep1.Controls.Add(cbB);
+            foreach (var sl in _owner.Config.slot_layouts) _wizLayouts.Add(sl.Clone());
+            if (_wizLayouts.Count == 0) _wizLayouts.AddRange(HubConfig.CreateDefaultLayouts());
+            RebuildWizSlotRows();
 
-                y += 38;
-            }
-
-            var btnReload = new Button { Text = "刷新米家设备", Left = 68, Top = y + 8, Width = 120, Height = 28 };
+            var btnReload = new Button { Text = "刷新米家设备", Left = 4, Top = y + 170, Width = 120, Height = 28 };
             btnReload.Click += (s, e) =>
             {
                 _owner.SendCommand("{\"action\":\"refresh_devices\"}");
@@ -2429,6 +2554,83 @@ namespace MijiaTaskbarOverlay
             };
             _panelStep1.Controls.Add(btnReload);
             Controls.Add(_panelStep1);
+        }
+
+        private void SyncWizLayoutsFromUi()
+        {
+            if (_wizRows.Count == 0) return;
+            var list = new List<SlotLayout>();
+            foreach (var r in _wizRows)
+            {
+                var topOpt = r.Top.SelectedItem as MetricCatalog.MetricOption;
+                var botOpt = r.Bottom.SelectedItem as MetricCatalog.MetricOption;
+                list.Add(new SlotLayout
+                {
+                    enabled = r.Check.Checked,
+                    top = topOpt != null ? topOpt.Key : "none",
+                    bottom = botOpt != null ? botOpt.Key : "none",
+                });
+            }
+            _wizLayouts.Clear();
+            _wizLayouts.AddRange(list);
+        }
+
+        private void RebuildWizSlotRows()
+        {
+            _wizSlotsPanel.SuspendLayout();
+            _wizSlotsPanel.Controls.Clear();
+            _wizRows.Clear();
+
+            var opts = MetricCatalog.BuildOptionsWithCustomNames(_owner.Config.custom_sources);
+            int y = 8;
+            for (int i = 0; i < _wizLayouts.Count; i++)
+            {
+                int idx = i;
+                var sl = _wizLayouts[i];
+
+                var chk = new CheckBox
+                {
+                    Text = string.Format("第 {0} 栏", i + 1),
+                    Checked = sl.IsEnabled(),
+                    Left = 6, Top = y + 3, Width = 72, Height = 22
+                };
+
+                var cbT = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
+                cbT.SetBounds(80, y, 184, 26);
+                foreach (var o in opts) cbT.Items.Add(o);
+                SlotSettingsForm.SelectMetric(cbT, sl.top);
+
+                var cbB = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
+                cbB.SetBounds(270, y, 184, 26);
+                foreach (var o in opts) cbB.Items.Add(o);
+                SlotSettingsForm.SelectMetric(cbB, sl.bottom);
+
+                chk.CheckedChanged += (s, e) => { cbT.Enabled = chk.Checked; cbB.Enabled = chk.Checked; };
+
+                var btnDel = new Button
+                {
+                    Text = "×", Left = 460, Top = y - 1, Width = 24, Height = 26,
+                    Enabled = _wizLayouts.Count > 1
+                };
+                btnDel.Click += (s, e) =>
+                {
+                    SyncWizLayoutsFromUi();
+                    if (_wizLayouts.Count > 1 && idx >= 0 && idx < _wizLayouts.Count)
+                    {
+                        _wizLayouts.RemoveAt(idx);
+                        RebuildWizSlotRows();
+                    }
+                };
+
+                _wizSlotsPanel.Controls.Add(chk);
+                _wizSlotsPanel.Controls.Add(cbT);
+                _wizSlotsPanel.Controls.Add(cbB);
+                _wizSlotsPanel.Controls.Add(btnDel);
+                _wizRows.Add(new WizSlotRow { Check = chk, Top = cbT, Bottom = cbB });
+                y += 36;
+            }
+            _btnWizAddSlot.Enabled = (_wizLayouts.Count < 6);
+            _wizSlotsPanel.ResumeLayout();
         }
 
         private void InitStep2()
@@ -2500,7 +2702,7 @@ namespace MijiaTaskbarOverlay
             else if (_step == 1)
             {
                 _qrPollTimer.Stop();
-                _lblHeader.Text = "第 2 步 / 共 3 步：选择绑定设备与三栏上下行数据";
+                _lblHeader.Text = "第 2 步 / 共 3 步：选择绑定设备与栏位上下行数据";
                 _btnNext.Text = "下一步";
                 _btnNext.Enabled = true;
                 LoadStep1Devices();
@@ -2587,17 +2789,13 @@ namespace MijiaTaskbarOverlay
             }
             else if (_step == 1)
             {
+                SyncWizLayoutsFromUi();
                 var plugSel = _cbPlug.SelectedItem as MijiaDeviceItem;
                 var airSel = _cbAir.SelectedItem as MijiaDeviceItem;
                 _owner.Config.plug_did = plugSel != null ? plugSel.did : "";
                 _owner.Config.air_did = airSel != null ? airSel.did : "";
-                for (int i = 0; i < 3; i++)
-                {
-                    var topOpt = _cbTop[i].SelectedItem as MetricCatalog.MetricOption;
-                    var botOpt = _cbBot[i].SelectedItem as MetricCatalog.MetricOption;
-                    _owner.Config.slot_layouts[i].top = topOpt != null ? topOpt.Key : "none";
-                    _owner.Config.slot_layouts[i].bottom = botOpt != null ? botOpt.Key : "none";
-                }
+                _owner.Config.slot_layouts = new List<SlotLayout>();
+                foreach (var sl in _wizLayouts) _owner.Config.slot_layouts.Add(sl.Clone());
                 _owner.SaveConfigAndReloadBackend(true);
                 SwitchStep(2);
             }

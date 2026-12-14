@@ -39,9 +39,8 @@ GAME_POLL_SECONDS = 3
 GAME_CLOSE_DEBOUNCE_SECONDS = 6
 
 DEFAULT_SLOT_LAYOUTS = [
-    {"top": "mijia_plug_power", "bottom": "local_gpu_temp"},
-    {"top": "mijia_plug_today_kwh", "bottom": "label_today_kwh"},
-    {"top": "mijia_air_mode", "bottom": "mijia_air_pm25"},
+    {"enabled": True, "top": "mijia_plug_power", "bottom": "local_gpu_temp"},
+    {"enabled": True, "top": "mijia_plug_today_kwh", "bottom": "label_today_kwh"},
 ]
 
 DEFAULT_CUSTOM_SOURCES = [
@@ -372,8 +371,18 @@ class MijiaBackendService:
                 log.warning("读取 config.json 失败: %s", e)
 
         layouts = cfg.get("slot_layouts")
-        if not isinstance(layouts, list) or len(layouts) != 3:
+        if not isinstance(layouts, list) or len(layouts) < 1:
             cfg["slot_layouts"] = [dict(x) for x in DEFAULT_SLOT_LAYOUTS]
+        else:
+            norm_layouts = []
+            for item in layouts[:6]:
+                if isinstance(item, dict):
+                    norm_layouts.append({
+                        "enabled": bool(item.get("enabled", True)),
+                        "top": str(item.get("top", "none") or "none"),
+                        "bottom": str(item.get("bottom", "none") or "none"),
+                    })
+            cfg["slot_layouts"] = norm_layouts if norm_layouts else [dict(x) for x in DEFAULT_SLOT_LAYOUTS]
         cs = cfg.get("custom_sources")
         if not isinstance(cs, list) or len(cs) < 3:
             cfg["custom_sources"] = [dict(x) for x in DEFAULT_CUSTOM_SOURCES]
@@ -384,7 +393,7 @@ class MijiaBackendService:
     def _active_metric_keys(self) -> set[str]:
         keys = set()
         for item in self.config.get("slot_layouts", []):
-            if isinstance(item, dict):
+            if isinstance(item, dict) and item.get("enabled", True):
                 t = str(item.get("top", "none"))
                 b = str(item.get("bottom", "none"))
                 if t and t != "none":
