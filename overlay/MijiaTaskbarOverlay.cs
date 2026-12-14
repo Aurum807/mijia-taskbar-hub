@@ -393,9 +393,12 @@ namespace MijiaTaskbarOverlay
         public const int WS_EX_TOOLWINDOW = 0x00000080;
         public const int WS_EX_NOACTIVATE = 0x08000000;
 
+        public const int GWL_STYLE = -16;
         public const int GWL_EXSTYLE = -20;
+        public const int WS_CAPTION = 0x00C00000;
         public const uint GW_HWNDPREV = 3;
         public const int DWMWA_CLOAKED = 14;
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
 
         public const int SW_HIDE = 0;
         public const int SW_SHOWNOACTIVATE = 4;
@@ -436,6 +439,21 @@ namespace MijiaTaskbarOverlay
 
         [StructLayout(LayoutKind.Sequential)]
         public struct SIZE { public int cx, cy; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
         public struct BLENDFUNCTION
@@ -969,23 +987,74 @@ namespace MijiaTaskbarOverlay
             return false;
         }
 
+        private Native.RECT GetTaskbarMonitorRect()
+        {
+            IntPtr hMon = Native.MonitorFromWindow(_tbHwnd, Native.MONITOR_DEFAULTTONEAREST);
+            if (hMon != IntPtr.Zero)
+            {
+                var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf(typeof(Native.MONITORINFO)) };
+                if (Native.GetMonitorInfo(hMon, ref mi))
+                {
+                    return mi.rcMonitor;
+                }
+            }
+            int sw = Native.GetSystemMetrics(0);
+            int sh = Native.GetSystemMetrics(1);
+            return new Native.RECT { Left = 0, Top = 0, Right = sw > 0 ? sw : 1920, Bottom = sh > 0 ? sh : 1080 };
+        }
+
+        private static bool CoversMonitor(Native.RECT wr, Native.RECT mon)
+        {
+            return wr.Left <= mon.Left + 2
+                && wr.Top <= mon.Top + 2
+                && wr.Right >= mon.Right - 2
+                && wr.Bottom >= mon.Bottom - 2;
+        }
+
         private bool IsTaskbarOccludedOrHidden()
         {
             if (_tbHwnd == IntPtr.Zero || !Native.IsWindowVisible(_tbHwnd)) return true;
 
+            int tbCloaked;
+            if (Native.DwmGetWindowAttribute(_tbHwnd, Native.DWMWA_CLOAKED, out tbCloaked, sizeof(int)) == 0 && tbCloaked != 0)
+                return true;
+
             Native.RECT tbRect;
             if (!Native.GetWindowRect(_tbHwnd, out tbRect)) return true;
 
-            int sw = Native.GetSystemMetrics(0);
-            int sh = Native.GetSystemMetrics(1);
-            if (tbRect.Top >= sh - 4 || tbRect.Bottom <= tbRect.Top) return true;
+            Native.RECT mon = GetTaskbarMonitorRect();
+            int sw = mon.Right - mon.Left;
+            int sh = mon.Bottom - mon.Top;
+            if (tbRect.Top >= mon.Bottom - 4 || tbRect.Bottom <= tbRect.Top) return true;
 
             if (IsScreenshotOverlayActive(sw, sh)) return true;
 
+            var clsBuf = new StringBuilder(64);
+
+            // 1. 直接检测当前前台窗口是否为全屏窗口（涵盖无边框全屏游戏、DX11/DX12/Vulkan 全屏、F11 全屏等）
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg != IntPtr.Zero && fg != Handle && fg != _tbHwnd && Native.IsWindowVisible(fg))
+            {
+                clsBuf.Clear();
+                Native.GetClassName(fg, clsBuf, 64);
+                if (!ShellIgnoreClasses.Contains(clsBuf.ToString()))
+                {
+                    Native.RECT fgRect;
+                    if (Native.GetWindowRect(fg, out fgRect) && CoversMonitor(fgRect, mon))
+                    {
+                        int cloaked;
+                        if (Native.DwmGetWindowAttribute(fg, Native.DWMWA_CLOAKED, out cloaked, sizeof(int)) != 0 || cloaked == 0)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // 2. Z-order 检测是否有其他置顶全屏窗口盖在任务栏上方
             IntPtr cur = Native.GetWindow(_tbHwnd, Native.GW_HWNDPREV);
             int steps = 0;
-            var clsBuf = new StringBuilder(64);
-            while (cur != IntPtr.Zero && steps < 256)
+            while (cur != IntPtr.Zero && steps < 1024)
             {
                 steps++;
                 if (cur != Handle && Native.IsWindowVisible(cur))
@@ -994,18 +1063,15 @@ namespace MijiaTaskbarOverlay
                     if ((ex & (Native.WS_EX_TOOLWINDOW | Native.WS_EX_TRANSPARENT)) == 0)
                     {
                         Native.RECT wr;
-                        if (Native.GetWindowRect(cur, out wr))
+                        if (Native.GetWindowRect(cur, out wr) && CoversMonitor(wr, mon))
                         {
-                            if (wr.Left <= 0 && wr.Top <= 0 && wr.Right >= sw && wr.Bottom >= sh)
+                            clsBuf.Clear();
+                            Native.GetClassName(cur, clsBuf, 64);
+                            if (!ShellIgnoreClasses.Contains(clsBuf.ToString()))
                             {
-                                clsBuf.Clear();
-                                Native.GetClassName(cur, clsBuf, 64);
-                                if (!ShellIgnoreClasses.Contains(clsBuf.ToString()))
-                                {
-                                    int cloaked;
-                                    if (Native.DwmGetWindowAttribute(cur, Native.DWMWA_CLOAKED, out cloaked, sizeof(int)) != 0 || cloaked == 0)
-                                        return true;
-                                }
+                                int cloaked;
+                                if (Native.DwmGetWindowAttribute(cur, Native.DWMWA_CLOAKED, out cloaked, sizeof(int)) != 0 || cloaked == 0)
+                                    return true;
                             }
                         }
                     }
