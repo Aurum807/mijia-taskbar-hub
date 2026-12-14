@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+import urllib.request
 
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
@@ -37,27 +38,35 @@ DAILY_STATS_INTERVAL_SECONDS = 900
 GAME_POLL_SECONDS = 3
 GAME_CLOSE_DEBOUNCE_SECONDS = 6
 
+DEFAULT_SLOT_LAYOUTS = [
+    {"top": "mijia_plug_power", "bottom": "local_gpu_temp"},
+    {"top": "mijia_plug_today_kwh", "bottom": "label_today_kwh"},
+    {"top": "mijia_air_mode", "bottom": "mijia_air_pm25"},
+]
+
+DEFAULT_CUSTOM_SOURCES = [
+    {"id": "custom_1", "name": "自定义源 1", "type": "none", "target": "", "field": "", "prefix": "", "suffix": "", "interval": 10},
+    {"id": "custom_2", "name": "自定义源 2", "type": "none", "target": "", "field": "", "prefix": "", "suffix": "", "interval": 10},
+    {"id": "custom_3", "name": "自定义源 3", "type": "none", "target": "", "field": "", "prefix": "", "suffix": "", "interval": 10},
+]
+
 DEFAULT_CONFIG = {
     "setup_completed": False,
     "offset_x": 12,
     "position_preset": "left",
     "plug_did": "",
     "air_did": "",
-    "slots": ["plug_power_gpu", "today_kwh", "air_purifier"],
+    "slot_layouts": DEFAULT_SLOT_LAYOUTS,
+    "custom_sources": DEFAULT_CUSTOM_SOURCES,
     "game_link_enabled": True,
     "game_active_fan_level": 6,
     "linked_games": [],
 }
 
 IGNORED_DIR_EXES = {
-    "uninstall.exe",
-    "unins000.exe",
-    "unitycrashhandler64.exe",
-    "unitycrashhandler32.exe",
-    "7za.exe",
-    "7zg.exe",
-    "qtwebengineprocess.exe",
-    "crashreport.exe",
+    "uninstall.exe", "unins000.exe", "unitycrashhandler64.exe",
+    "unitycrashhandler32.exe", "7za.exe", "7zg.exe",
+    "qtwebengineprocess.exe", "crashreport.exe",
 }
 
 logging.basicConfig(
@@ -82,17 +91,31 @@ kernel32.SetProcessWorkingSetSize.restype = wt.BOOL
 
 class PROCESSENTRY32W(ctypes.Structure):
     _fields_ = [
-        ("dwSize", wt.DWORD),
-        ("cntUsage", wt.DWORD),
-        ("th32ProcessID", wt.DWORD),
-        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
-        ("th32ModuleID", wt.DWORD),
-        ("cntThreads", wt.DWORD),
-        ("th32ParentProcessID", wt.DWORD),
-        ("pcPriClassBase", ctypes.c_long),
-        ("dwFlags", wt.DWORD),
-        ("szExeFile", wt.WCHAR * 260),
+        ("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)), ("th32ModuleID", wt.DWORD),
+        ("cntThreads", wt.DWORD), ("th32ParentProcessID", wt.DWORD), ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260),
     ]
+
+
+class FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wt.DWORD), ("dwHighDateTime", wt.DWORD)]
+
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wt.DWORD), ("dwMemoryLoad", wt.DWORD),
+        ("ullTotalPhys", ctypes.c_uint64), ("ullAvailPhys", ctypes.c_uint64),
+        ("ullTotalPageFile", ctypes.c_uint64), ("ullAvailPageFile", ctypes.c_uint64),
+        ("ullTotalVirtual", ctypes.c_uint64), ("ullAvailVirtual", ctypes.c_uint64),
+        ("ullAvailExtendedVirtual", ctypes.c_uint64),
+    ]
+
+
+kernel32.GetSystemTimes.argtypes = [ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME), ctypes.POINTER(FILETIME)]
+kernel32.GetSystemTimes.restype = wt.BOOL
+kernel32.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(MEMORYSTATUSEX)]
+kernel32.GlobalMemoryStatusEx.restype = wt.BOOL
 
 
 def trim_memory():
@@ -126,7 +149,6 @@ def get_process_path(pid: int) -> str:
 
 
 def detect_linked_games(rules: list[dict]) -> list[str]:
-    """根据用户配置的 linked_games 规则列表检测当前运行中的游戏/启动器名称。"""
     active_rules = [r for r in rules if r.get("enabled", True) and str(r.get("path", "")).strip()]
     if not active_rules:
         return []
@@ -171,10 +193,8 @@ def detect_linked_games(rules: list[dict]) -> list[str]:
                     if proc_path_cache == norm:
                         matched_names.append(name)
                     elif (not proc_path_cache) and base_exe not in ("launcher.exe", "games.exe", "game.exe"):
-                        # 提权进程无法读取完整路径时，若进程名具唯一性仍可兜底匹配
                         matched_names.append(name)
                 else:
-                    # 目录模式：匹配该目录下的非辅助程序
                     if exe_name in IGNORED_DIR_EXES:
                         continue
                     if proc_path_cache is None:
@@ -190,13 +210,34 @@ def detect_linked_games(rules: list[dict]) -> list[str]:
     return matched_names
 
 
-class NvmlGpuMonitor:
+def extract_json_path(obj, path: str):
+    if not path:
+        return obj
+    cur = obj
+    for part in path.split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list):
+            try:
+                cur = cur[int(part)]
+            except Exception:
+                return None
+        else:
+            return None
+    return cur
+
+
+class LocalSystemMonitor:
+    """零依赖读取本机 CPU 占用率、内存占用率与 NVIDIA GPU 温度。"""
     def __init__(self):
         self.nvml = None
         self.handle = ctypes.c_void_p()
-        self.ready = False
+        self.nvml_ready = False
+        self._prev_idle = 0
+        self._prev_kernel = 0
+        self._prev_user = 0
 
-    def _init(self) -> bool:
+    def _init_nvml(self) -> bool:
         try:
             if self.nvml is None:
                 self.nvml = ctypes.CDLL("nvml.dll")
@@ -210,32 +251,59 @@ class NvmlGpuMonitor:
                 return False
             if self.nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(self.handle)) != 0:
                 return False
-            self.ready = True
+            self.nvml_ready = True
             return True
         except Exception:
-            self.ready = False
+            self.nvml_ready = False
             return False
 
-    def get_temperature(self) -> int | None:
-        if not self.ready and not self._init():
+    def get_gpu_temp(self) -> int | None:
+        if not self.nvml_ready and not self._init_nvml():
             return None
         try:
             temp = ctypes.c_uint()
             if self.nvml.nvmlDeviceGetTemperature(self.handle, 0, ctypes.byref(temp)) == 0:
                 return int(temp.value)
-            self.ready = False
+            self.nvml_ready = False
             return None
         except Exception:
-            self.ready = False
+            self.nvml_ready = False
             return None
 
+    def get_cpu_load(self) -> int | None:
+        idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
+        if not kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            return None
+        i = (idle.dwHighDateTime << 32) | idle.dwLowDateTime
+        k = (kernel.dwHighDateTime << 32) | kernel.dwLowDateTime
+        u = (user.dwHighDateTime << 32) | user.dwLowDateTime
+        if self._prev_kernel == 0 and self._prev_user == 0:
+            self._prev_idle, self._prev_kernel, self._prev_user = i, k, u
+            return None
+        di = i - self._prev_idle
+        dk = k - self._prev_kernel
+        du = u - self._prev_user
+        self._prev_idle, self._prev_kernel, self._prev_user = i, k, u
+        total = dk + du
+        if total <= 0:
+            return None
+        busy = max(0, total - di)
+        return max(0, min(100, int(round(busy * 100.0 / total))))
+
+    def get_mem_load(self) -> int | None:
+        st = MEMORYSTATUSEX()
+        st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return int(st.dwMemoryLoad)
+        return None
+
     def shutdown(self):
-        if self.ready and self.nvml is not None:
+        if self.nvml_ready and self.nvml is not None:
             try:
                 self.nvml.nvmlShutdown()
             except Exception:
                 pass
-            self.ready = False
+            self.nvml_ready = False
 
 
 class MijiaBackendService:
@@ -248,18 +316,21 @@ class MijiaBackendService:
         self.config: dict = dict(DEFAULT_CONFIG)
         self._load_config()
 
-        # 登录与扫码向导状态
         self.logged_in = False
-        self.login_status = "idle"   # idle | waiting | success | error
+        self.login_status = "idle"
         self.login_message = ""
         self.login_thread: threading.Thread | None = None
 
         # 实时状态数据
         self.power: float | None = None
         self.plug_on: bool | None = None
+        self.plug_temp: int | None = None
         self.low_power_glitch_count = 0
         self.today_kwh: float | None = None
+
         self.gpu_temp: int | None = None
+        self.cpu_load: int | None = None
+        self.mem_load: int | None = None
 
         self.air_on: bool | None = None
         self.air_mode: int | None = None
@@ -269,7 +340,10 @@ class MijiaBackendService:
         self.air_humidity: int | None = None
         self.air_filter: int | None = None
 
-        # 游戏联动状态与“打开前档位”快照
+        self.custom_values: dict[str, str] = {}
+        self.custom_last_ts: dict[str, float] = {}
+        self.custom_mijia_spec_cache: dict[tuple[str, str], dict] = {}
+
         self.active_games: list[str] = []
         self.saved_air_state: dict | None = None
         self.last_update = "--:--:--"
@@ -285,7 +359,7 @@ class MijiaBackendService:
         self.prop_key_map: dict[tuple[str, int, int], str] = {}
         self.air_set_map: dict[str, dict] = {}
         self.plug_stat_key = "11.1"
-        self.gpu_monitor = NvmlGpuMonitor()
+        self.sys_monitor = LocalSystemMonitor()
 
     def _load_config(self):
         cfg = dict(DEFAULT_CONFIG)
@@ -296,12 +370,28 @@ class MijiaBackendService:
                     cfg.update(raw)
             except Exception as e:
                 log.warning("读取 config.json 失败: %s", e)
-        slots = cfg.get("slots")
-        if not isinstance(slots, list) or len(slots) != 3:
-            cfg["slots"] = list(DEFAULT_CONFIG["slots"])
+
+        layouts = cfg.get("slot_layouts")
+        if not isinstance(layouts, list) or len(layouts) != 3:
+            cfg["slot_layouts"] = [dict(x) for x in DEFAULT_SLOT_LAYOUTS]
+        cs = cfg.get("custom_sources")
+        if not isinstance(cs, list) or len(cs) < 3:
+            cfg["custom_sources"] = [dict(x) for x in DEFAULT_CUSTOM_SOURCES]
         if not isinstance(cfg.get("linked_games"), list):
             cfg["linked_games"] = []
         self.config = cfg
+
+    def _active_metric_keys(self) -> set[str]:
+        keys = set()
+        for item in self.config.get("slot_layouts", []):
+            if isinstance(item, dict):
+                t = str(item.get("top", "none"))
+                b = str(item.get("bottom", "none"))
+                if t and t != "none":
+                    keys.add(t)
+                if b and b != "none":
+                    keys.add(b)
+        return keys
 
     def _write_state(self):
         payload = {
@@ -310,8 +400,12 @@ class MijiaBackendService:
             "login_message": self.login_message,
             "qr_path": str(QR_PATH) if QR_PATH.exists() else "",
             "power": None if self.power is None else round(self.power, 1),
-            "gpu_temp": self.gpu_temp,
+            "plug_on": self.plug_on,
+            "plug_temp": self.plug_temp,
             "today_kwh": None if self.today_kwh is None else round(self.today_kwh, 2),
+            "gpu_temp": self.gpu_temp,
+            "cpu_load": self.cpu_load,
+            "mem_load": self.mem_load,
             "air_on": self.air_on,
             "air_mode": self.air_mode,
             "air_fan": self.air_fan,
@@ -319,6 +413,7 @@ class MijiaBackendService:
             "air_temp": None if self.air_temp is None else round(self.air_temp, 1),
             "air_humidity": self.air_humidity,
             "air_filter": self.air_filter,
+            "custom_values": self.custom_values,
             "active_games": self.active_games,
             "game_link_enabled": bool(self.config.get("game_link_enabled", True)),
             "last_update": self.last_update,
@@ -351,14 +446,15 @@ class MijiaBackendService:
             return
         try:
             devs = self.api.get_devices_list()
-            simplified = []
-            for d in devs:
-                simplified.append({
+            simplified = [
+                {
                     "did": str(d.get("did", "")),
                     "name": str(d.get("name", "未知设备")),
                     "model": str(d.get("model", "")),
                     "isOnline": bool(d.get("isOnline", False)),
-                })
+                }
+                for d in devs
+            ]
             tmp = DEVICES_PATH.with_suffix(".tmp")
             tmp.write_text(json.dumps(simplified, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(tmp, DEVICES_PATH)
@@ -444,6 +540,7 @@ class MijiaBackendService:
                 plug_candidates = [
                     ("plug_power", ["electric-power", "power"]),
                     ("plug_on", ["on-2", "on"]),
+                    ("plug_temp", ["temperature"]),
                 ]
                 for key_name, prop_names in plug_candidates:
                     for pn in prop_names:
@@ -527,8 +624,15 @@ class MijiaBackendService:
                     self.power = fval
                     changed = True
             elif key == "plug_on":
-                if isinstance(val, bool):
+                if isinstance(val, bool) and val != self.plug_on:
                     self.plug_on = val
+                    changed = True
+            elif key == "plug_temp":
+                if not isinstance(val, bool):
+                    ival = int(round(float(val)))
+                    if 0 <= ival <= 150 and ival != self.plug_temp:
+                        self.plug_temp = ival
+                        changed = True
             elif key == "air_on":
                 bval = bool(val)
                 if bval != self.air_on:
@@ -608,20 +712,98 @@ class MijiaBackendService:
             log.warning("读取今日电量统计失败（保留上次数据）: %s", e)
         return False
 
+    def _fetch_custom_sources(self, active_keys: set[str]) -> bool:
+        changed = False
+        now_mono = time.monotonic()
+        for src in self.config.get("custom_sources", []):
+            cid = str(src.get("id", ""))
+            if cid not in active_keys:
+                continue
+            stype = str(src.get("type", "none")).lower()
+            target = str(src.get("target", "")).strip()
+            field = str(src.get("field", "")).strip()
+            prefix = str(src.get("prefix", ""))
+            suffix = str(src.get("suffix", ""))
+            interval = max(3, int(src.get("interval", 10) or 10))
+            if stype == "none" or not target:
+                continue
+            if cid in self.custom_last_ts and (now_mono - self.custom_last_ts[cid] < interval):
+                continue
+
+            raw_val = None
+            try:
+                if stype == "local_file":
+                    p = Path(target)
+                    if p.exists():
+                        txt = p.read_text(encoding="utf-8-sig").strip()
+                        if field:
+                            raw_val = extract_json_path(json.loads(txt), field)
+                        else:
+                            raw_val = txt.splitlines()[0].strip() if txt else None
+                elif stype == "http_json":
+                    req = urllib.request.Request(target, headers={"User-Agent": "MijiaTaskbarHub/2.0"})
+                    with urllib.request.urlopen(req, timeout=4) as resp:
+                        body = resp.read().decode("utf-8", errors="ignore").strip()
+                        if field:
+                            raw_val = extract_json_path(json.loads(body), field)
+                        else:
+                            raw_val = body[:24]
+                elif stype == "mijia_prop" and field:
+                    with self.api_lock:
+                        if self._ensure_api_locked():
+                            cache_key = (target, field)
+                            method = self.custom_mijia_spec_cache.get(cache_key)
+                            if method is None:
+                                dev = mijiaDevice(self.api, did=target, sleep_time=0.05)
+                                if field in dev.prop_list:
+                                    method = {"did": target, **dev.prop_list[field].method}
+                                    self.custom_mijia_spec_cache[cache_key] = method
+                                del dev
+                            if method:
+                                res = self.api.get_devices_prop([dict(method)])
+                                if isinstance(res, list) and res and res[0].get("code", -1) == 0:
+                                    raw_val = res[0].get("value")
+            except Exception as e:
+                log.warning("自定义数据源 %s 读取失败（保留上次数据）: %s", cid, e)
+
+            self.custom_last_ts[cid] = now_mono
+            if raw_val is not None:
+                formatted = f"{prefix}{raw_val}{suffix}"
+                if self.custom_values.get(cid) != formatted:
+                    self.custom_values[cid] = formatted
+                    changed = True
+
+        return changed
+
     def _fetch_cycle(self) -> bool:
         updated = False
-        slots = set(self.config.get("slots", []))
+        active_keys = self._active_metric_keys()
 
-        # 1. GPU 温度（仅当栏位需要时读取）
-        if slots.intersection({"plug_power_gpu", "gpu_temp"}):
-            new_gpu = self.gpu_monitor.get_temperature()
-            if new_gpu is not None and new_gpu != self.gpu_temp:
-                self.gpu_temp = new_gpu
+        # 1. 本机硬件指标（零依赖）
+        if "local_gpu_temp" in active_keys:
+            v = self.sys_monitor.get_gpu_temp()
+            if v is not None and v != self.gpu_temp:
+                self.gpu_temp = v
+                updated = True
+        if "local_cpu_load" in active_keys:
+            v = self.sys_monitor.get_cpu_load()
+            if v is not None and v != self.cpu_load:
+                self.cpu_load = v
+                updated = True
+        if "local_mem_load" in active_keys:
+            v = self.sys_monitor.get_mem_load()
+            if v is not None and v != self.mem_load:
+                self.mem_load = v
                 updated = True
 
-        need_plug = bool(slots.intersection({"plug_power_gpu", "plug_power"}))
-        need_air_slot = bool(slots.intersection({"air_purifier", "air_env", "air_filter"}))
-        need_stats_slot = "today_kwh" in slots
+        # 2. 自定义数据来源渠道
+        if self._fetch_custom_sources(active_keys):
+            updated = True
+
+        # 3. 米家内置设备按需分频采集
+        need_plug = bool(active_keys.intersection({"mijia_plug_power", "mijia_plug_temp", "mijia_plug_status"}))
+        need_air_slot = bool(active_keys.intersection({"mijia_air_mode", "mijia_air_pm25", "mijia_air_temp", "mijia_air_humidity", "mijia_air_filter"}))
+        need_stats_slot = "mijia_plug_today_kwh" in active_keys
 
         now_mono = time.monotonic()
         need_air = need_air_slot and ((self.air_mode is None) or (now_mono - self.last_air_ts >= AIR_INTERVAL_SECONDS))
@@ -648,7 +830,7 @@ class MijiaBackendService:
                     if ok:
                         self.last_update = datetime.now().strftime("%H:%M:%S")
                 except Exception as e:
-                    log.warning("拉取插座功率失败（保留上次数据）: %s", e)
+                    log.warning("拉取插座状态失败（保留上次数据）: %s", e)
                     self.api = None
                     return updated
 
@@ -678,11 +860,7 @@ class MijiaBackendService:
             self._apply_prop_results(res)
         except Exception as e:
             log.warning("联动前读取净化器当前档位失败，使用缓存值: %s", e)
-        return {
-            "on": self.air_on,
-            "mode": self.air_mode,
-            "fan": self.air_fan,
-        }
+        return {"on": self.air_on, "mode": self.air_mode, "fan": self.air_fan}
 
     def set_airpurifier(self, mode: int | None = None, fan_level: int | None = None, power_on: bool | None = None):
         with self.api_lock:
@@ -699,7 +877,6 @@ class MijiaBackendService:
                     props_to_set.append({**self.air_set_map["air_mode"], "value": int(mode)})
                 if fan_level is not None and "air_fan" in self.air_set_map:
                     props_to_set.append({**self.air_set_map["air_fan"], "value": int(fan_level)})
-
             if not props_to_set:
                 return
             self.api.set_devices_prop(props_to_set)
@@ -717,7 +894,6 @@ class MijiaBackendService:
         snap = self.saved_air_state
         self.saved_air_state = None
         if not snap:
-            log.info("无打开前档位快照，保持当前状态")
             return
         prev_on = snap.get("on")
         prev_mode = snap.get("mode")
@@ -740,11 +916,14 @@ class MijiaBackendService:
                     if action == "refresh":
                         self.last_air_ts = 0.0
                         self.last_stats_ts = 0.0
+                        self.custom_last_ts.clear()
                         self.wake_event.set()
                     elif action == "reload_config":
                         self._load_config()
                         self.last_air_ts = 0.0
                         self.last_stats_ts = 0.0
+                        self.custom_last_ts.clear()
+                        self.custom_mijia_spec_cache.clear()
                         self.wake_event.set()
                         self._write_state()
                     elif action == "start_qr_login":
@@ -813,7 +992,7 @@ class MijiaBackendService:
             self.stop_event.wait(timeout=GAME_POLL_SECONDS)
 
     def run(self):
-        log.info("米家纯数据后台 v2 启动 (数据目录=%s)", DATA_DIR)
+        log.info("米家纯数据后台 v2.1 启动 (数据目录=%s)", DATA_DIR)
         self._check_login_and_devices()
         threading.Thread(target=self._cmd_watcher_loop, daemon=True).start()
         threading.Thread(target=self._game_watcher_loop, daemon=True).start()
@@ -828,7 +1007,7 @@ class MijiaBackendService:
             self.wake_event.wait(timeout=PLUG_INTERVAL_SECONDS)
             self.wake_event.clear()
 
-        self.gpu_monitor.shutdown()
+        self.sys_monitor.shutdown()
 
 
 def main():
