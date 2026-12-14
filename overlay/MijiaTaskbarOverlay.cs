@@ -1851,14 +1851,14 @@ namespace MijiaTaskbarOverlay
         private void BuildLayoutTab(TabPage page)
         {
             int y = 12;
-            page.Controls.Add(new Label { Text = "绑定智能插座：", Left = 14, Top = y + 4, Width = 105 });
-            _cbPlug.SetBounds(122, y, 432, 26);
+            page.Controls.Add(new Label { Text = "绑定智能插座：", Left = 14, Top = y + 4, AutoSize = true });
+            _cbPlug.SetBounds(132, y, 422, 26);
             _cbPlug.DropDownStyle = ComboBoxStyle.DropDownList;
             page.Controls.Add(_cbPlug);
 
             y += 32;
-            page.Controls.Add(new Label { Text = "绑定空气净化器：", Left = 14, Top = y + 4, Width = 105 });
-            _cbAir.SetBounds(122, y, 432, 26);
+            page.Controls.Add(new Label { Text = "绑定空气净化器：", Left = 14, Top = y + 4, AutoSize = true });
+            _cbAir.SetBounds(132, y, 422, 26);
             _cbAir.DropDownStyle = ComboBoxStyle.DropDownList;
             page.Controls.Add(_cbAir);
 
@@ -1891,7 +1891,7 @@ namespace MijiaTaskbarOverlay
             page.Controls.Add(btnP3);
 
             _btnAddSlot.Text = "+ 增加栏位";
-            _btnAddSlot.SetBounds(464, y, 90, 27);
+            _btnAddSlot.SetBounds(454, y, 102, 27);
             _btnAddSlot.Click += (s, e) =>
             {
                 SyncLayoutsFromUi();
@@ -1909,9 +1909,9 @@ namespace MijiaTaskbarOverlay
             page.Controls.Add(_btnAddSlot);
 
             y += 38;
-            page.Controls.Add(new Label { Text = "启用 / 栏位", Left = 14, Top = y, Width = 84, ForeColor = Color.DimGray });
-            page.Controls.Add(new Label { Text = "上行显示数据（主数值）", Left = 104, Top = y, Width = 200, ForeColor = Color.DimGray });
-            page.Controls.Add(new Label { Text = "下行显示数据（副数值）", Left = 312, Top = y, Width = 200, ForeColor = Color.DimGray });
+            page.Controls.Add(new Label { Text = "启用 / 栏位", Left = 14, Top = y, AutoSize = true, ForeColor = Color.DimGray });
+            page.Controls.Add(new Label { Text = "上行显示数据（主数值）", Left = 104, Top = y, AutoSize = true, ForeColor = Color.DimGray });
+            page.Controls.Add(new Label { Text = "下行显示数据（副数值）", Left = 312, Top = y, AutoSize = true, ForeColor = Color.DimGray });
 
             y += 22;
             _slotsPanel.SetBounds(10, y, 550, 174);
@@ -1967,8 +1967,7 @@ namespace MijiaTaskbarOverlay
                     Checked = sl.IsEnabled(),
                     Left = 6,
                     Top = y + 3,
-                    Width = 76,
-                    Height = 22,
+                    AutoSize = true,
                 };
 
                 var cbT = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
@@ -2523,24 +2522,24 @@ namespace MijiaTaskbarOverlay
         {
             _panelStep1.SetBounds(22, 54, 510, 306);
             int y = 4;
-            _panelStep1.Controls.Add(new Label { Text = "智能插座：", Left = 4, Top = y + 4, Width = 86 });
-            _cbPlug.SetBounds(94, y, 408, 26);
+            _panelStep1.Controls.Add(new Label { Text = "智能插座：", Left = 4, Top = y + 4, AutoSize = true });
+            _cbPlug.SetBounds(106, y, 396, 26);
             _cbPlug.DropDownStyle = ComboBoxStyle.DropDownList;
             _panelStep1.Controls.Add(_cbPlug);
 
             y += 32;
-            _panelStep1.Controls.Add(new Label { Text = "空气净化器：", Left = 4, Top = y + 4, Width = 86 });
-            _cbAir.SetBounds(94, y, 408, 26);
+            _panelStep1.Controls.Add(new Label { Text = "空气净化器：", Left = 4, Top = y + 4, AutoSize = true });
+            _cbAir.SetBounds(106, y, 396, 26);
             _cbAir.DropDownStyle = ComboBoxStyle.DropDownList;
             _panelStep1.Controls.Add(_cbAir);
 
             y += 34;
-            _panelStep1.Controls.Add(new Label { Text = "启用/栏位", Left = 4, Top = y + 4, Width = 74, ForeColor = Color.DimGray });
-            _panelStep1.Controls.Add(new Label { Text = "上行（主数值）", Left = 84, Top = y + 4, Width = 170, ForeColor = Color.DimGray });
-            _panelStep1.Controls.Add(new Label { Text = "下行（副数值）", Left = 276, Top = y + 4, Width = 140, ForeColor = Color.DimGray });
+            _panelStep1.Controls.Add(new Label { Text = "启用/栏位", Left = 4, Top = y + 4, AutoSize = true, ForeColor = Color.DimGray });
+            _panelStep1.Controls.Add(new Label { Text = "上行（主数值）", Left = 92, Top = y + 4, AutoSize = true, ForeColor = Color.DimGray });
+            _panelStep1.Controls.Add(new Label { Text = "下行（副数值）", Left = 276, Top = y + 4, AutoSize = true, ForeColor = Color.DimGray });
 
             _btnWizAddSlot.Text = "+ 增加栏位";
-            _btnWizAddSlot.SetBounds(418, y, 84, 25);
+            _btnWizAddSlot.SetBounds(400, y, 102, 26);
             _btnWizAddSlot.Click += (s, e) =>
             {
                 SyncWizLayoutsFromUi();
@@ -2610,16 +2609,16 @@ namespace MijiaTaskbarOverlay
                 {
                     Text = string.Format("第 {0} 栏", i + 1),
                     Checked = sl.IsEnabled(),
-                    Left = 6, Top = y + 3, Width = 72, Height = 22
+                    Left = 6, Top = y + 3, AutoSize = true
                 };
 
                 var cbT = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
-                cbT.SetBounds(80, y, 184, 26);
+                cbT.SetBounds(90, y, 178, 26);
                 foreach (var o in opts) cbT.Items.Add(o);
                 SlotSettingsForm.SelectMetric(cbT, sl.top);
 
                 var cbB = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
-                cbB.SetBounds(270, y, 184, 26);
+                cbB.SetBounds(274, y, 180, 26);
                 foreach (var o in opts) cbB.Items.Add(o);
                 SlotSettingsForm.SelectMetric(cbB, sl.bottom);
 
@@ -2672,8 +2671,8 @@ namespace MijiaTaskbarOverlay
             btnRight.Click += (s, e) => SetPresetPosition("right");
             _panelStep2.Controls.Add(btnRight);
 
-            _panelStep2.Controls.Add(new Label { Text = "水平位置微调：", Left = 10, Top = 128, Width = 110 });
-            _lblPosVal.SetBounds(122, 128, 120, 22);
+            _panelStep2.Controls.Add(new Label { Text = "水平位置微调：", Left = 10, Top = 128, AutoSize = true });
+            _lblPosVal.SetBounds(140, 128, 120, 22);
             _panelStep2.Controls.Add(_lblPosVal);
 
             _tbPos.SetBounds(10, 156, 488, 45);

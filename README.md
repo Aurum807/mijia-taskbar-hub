@@ -4,7 +4,19 @@
 
 # Mijia Taskbar Hub（米家 Windows 11 底栏状态监控与游戏联动）
 
-一个超轻量、原生 Win11 时钟风格的米家桌面底栏监控与游戏自动联动工具。基于 **Windows 官方 `UIAccess=true` 高层级透明渲染前端（C#）** + **Python `mijiaAPI` 纯数据后台** 架构，**无需注入 `explorer.exe`**，总常驻物理内存仅约 **20 MB**。
+一个超轻量、原生 Win11 时钟风格的米家桌面底栏监控与游戏自动联动工具。基于 **Windows 官方 `UIAccess=true` 高层级透明渲染前端（C#）** + **Python `mijiaAPI` 纯数据后台** 架构，**无需注入 `explorer.exe`**，总常驻物理内存仅约 **10~20 MB**。
+
+## 界面与结构预览
+
+### 1. 底栏三栏「上 + 下」结构示意
+
+![底栏多栏位上+下结构预览](assets/slots_preview.png)
+
+### 2. 首次运行 3 步引导向导
+
+| ① 米家账号扫码登录（二维码已模糊处理） | ② 绑定设备与栏位上下行数据选择 | ③ 底栏位置预设与滑块微调 |
+| :---: | :---: | :---: |
+| ![第1步：扫码登录](assets/wizard_step1_qr.png) | ![第2步：绑定设备与数据选择](assets/wizard_step2_data.png) | ![第3步：底栏位置选择](assets/wizard_step3_pos.png) |
 
 ## 核心特性
 
