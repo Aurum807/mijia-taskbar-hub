@@ -27,6 +27,7 @@ $pipPath = Join-Path $venvDir 'Scripts\pip.exe'
 $backendScript = Join-Path $repoRoot 'backend\mijia_hub_backend.py'
 $overlayCs = Join-Path $repoRoot 'overlay\MijiaTaskbarOverlay.cs'
 $manifestPath = Join-Path $repoRoot 'overlay\app.manifest'
+$iconPath = Join-Path $repoRoot 'overlay\app.ico'
 $builtExe = Join-Path $repoRoot 'overlay\MijiaTaskbarOverlay.exe'
 $installDir = 'C:\Program Files\MijiaTaskbarHub'
 $dstExe = Join-Path $installDir 'MijiaTaskbarOverlay.exe'
@@ -53,11 +54,17 @@ try {
     if (-not (Test-Path $csc)) {
         throw "未找到 .NET Framework 4.x 编译器: $csc"
     }
-    & $csc /nologo /target:winexe /platform:x64 /optimize+ `
-        "/win32manifest:$manifestPath" `
-        "/out:$builtExe" `
-        /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll `
-        $overlayCs
+    $cscArgs = @(
+        '/nologo', '/target:winexe', '/platform:x64', '/optimize+',
+        "/win32manifest:$manifestPath",
+        "/out:$builtExe",
+        '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll'
+    )
+    if (Test-Path $iconPath) {
+        $cscArgs += "/win32icon:$iconPath"
+    }
+    $cscArgs += $overlayCs
+    & $csc @cscArgs
     if ($LASTEXITCODE -ne 0) {
         throw "编译 MijiaTaskbarOverlay.exe 失败"
     }
@@ -99,6 +106,7 @@ try {
     $sc.TargetPath = $dstExe
     $sc.Arguments = ''
     $sc.WorkingDirectory = $installDir
+    $sc.IconLocation = "$dstExe,0"
     $sc.Description = 'Mijia Taskbar Hub - 米家底栏状态监控与游戏联动 (UIAccess)'
     $sc.Save()
 

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" width="88" alt="Mijia Taskbar Hub Icon" />
+</p>
+
 # Mijia Taskbar Hub（米家 Windows 11 底栏状态监控与游戏联动）
 
 一个超轻量、原生 Win11 时钟风格的米家桌面底栏监控与游戏自动联动工具。基于 **Windows 官方 `UIAccess=true` 高层级透明渲染前端（C#）** + **Python `mijiaAPI` 纯数据后台** 架构，**无需注入 `explorer.exe`**，总常驻物理内存仅约 **20 MB**。

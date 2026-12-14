@@ -35,6 +35,18 @@ namespace MijiaTaskbarOverlay
             if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
         }
 
+        private static Icon _cachedAppIcon;
+        public static Icon LoadAppIcon()
+        {
+            if (_cachedAppIcon != null) return _cachedAppIcon;
+            try
+            {
+                _cachedAppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
+            catch { }
+            return _cachedAppIcon;
+        }
+
         public static bool ResolveBackend(out string pywPath, out string scriptPath, out string workDir)
         {
             pywPath = null;
@@ -1758,6 +1770,8 @@ namespace MijiaTaskbarOverlay
         {
             _owner = owner;
             Text = "自定义显示数据（上+下方案）与数据来源渠道";
+            var appIcon = AppPaths.LoadAppIcon();
+            if (appIcon != null) Icon = appIcon;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -2267,6 +2281,8 @@ namespace MijiaTaskbarOverlay
         {
             _owner = owner;
             Text = "联动游戏管理（打开调高档位 · 关闭恢复打开前档位）";
+            var appIcon = AppPaths.LoadAppIcon();
+            if (appIcon != null) Icon = appIcon;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -2447,6 +2463,8 @@ namespace MijiaTaskbarOverlay
         {
             _owner = owner;
             Text = "米家底栏状态组件 - 初始配置向导";
+            var appIcon = AppPaths.LoadAppIcon();
+            if (appIcon != null) Icon = appIcon;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
