@@ -50,7 +50,15 @@
 
 ## 一键安装
 
-在 PowerShell 中克隆并运行安装脚本（首次安装会弹出一次 UAC 提权确认，用于本机代码签名与部署到 `C:\Program Files\MijiaTaskbarHub`，之后每次开机静默自启不再弹 UAC）：
+### 方式一：从 Releases 直接下载安装（推荐）
+
+1. 前往 [Releases 页面](https://github.com/Aurum807/mijia-taskbar-hub/releases/latest) 下载最新的 `MijiaTaskbarHub-v*-win-x64.zip`。
+2. 解压到一个固定目录（如 `D:\Apps\MijiaTaskbarHub`），双击运行 **`一键安装.bat`**。
+3. 首次安装会弹出一次 UAC 提权确认（用于本机代码签名与部署到 `C:\Program Files\MijiaTaskbarHub`，之后每次开机静默自启不再弹 UAC），完成后自动启动并弹出 3 步引导向导。
+
+### 方式二：通过 Git 源码安装
+
+在 PowerShell 中克隆并运行安装脚本：
 
 ```powershell
 git clone https://github.com/Aurum807/mijia-taskbar-hub.git
