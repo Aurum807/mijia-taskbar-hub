@@ -779,9 +779,24 @@ namespace MijiaTaskbarOverlay
             return false;
         }
 
+        private bool IsBelowTaskbar()
+        {
+            if (Handle == IntPtr.Zero || _tbHwnd == IntPtr.Zero) return false;
+            IntPtr cur = Native.GetWindow(Handle, Native.GW_HWNDPREV);
+            int steps = 0;
+            while (cur != IntPtr.Zero && steps < 256)
+            {
+                if (cur == _tbHwnd) return true;
+                cur = Native.GetWindow(cur, Native.GW_HWNDPREV);
+                steps++;
+            }
+            return false;
+        }
+
         private void KeepOnTaskbar()
         {
-            if (_dragging || Handle == IntPtr.Zero) return;
+            // 打开设置/向导弹窗或正在拖动时，不执行周期性 SetWindowPos，避免导致下拉框(ComboBox)展开后立即收回
+            if (_dragging || _dialogOpen || Handle == IntPtr.Zero) return;
 
             if (_tbHwnd == IntPtr.Zero || !Native.IsWindow(_tbHwnd) || (DateTime.UtcNow - _lastGeomCheckUtc).TotalSeconds >= 1.0)
             {
@@ -810,12 +825,20 @@ namespace MijiaTaskbarOverlay
                 {
                     Native.ShowWindow(Handle, Native.SW_SHOWNOACTIVATE);
                     _hiddenForFullscreen = false;
+                    Native.SetWindowPos(
+                        Handle, Native.HWND_TOPMOST,
+                        TbLeft + Config.offset_x, TbTop,
+                        _widgetWidth, TbHeight,
+                        Native.SWP_NOACTIVATE | Native.SWP_NOSIZE);
                 }
-                Native.SetWindowPos(
-                    Handle, Native.HWND_TOPMOST,
-                    TbLeft + Config.offset_x, TbTop,
-                    _widgetWidth, TbHeight,
-                    Native.SWP_NOACTIVATE | Native.SWP_NOSIZE);
+                else if (IsBelowTaskbar())
+                {
+                    Native.SetWindowPos(
+                        Handle, Native.HWND_TOPMOST,
+                        TbLeft + Config.offset_x, TbTop,
+                        _widgetWidth, TbHeight,
+                        Native.SWP_NOACTIVATE | Native.SWP_NOSIZE | Native.SWP_NOMOVE);
+                }
             }
         }
 
