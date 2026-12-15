@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$version = "2.2.2"
+$version = "2.2.3"
 $releaseRoot = Join-Path $repoRoot "release"
 $pkgName = "MijiaTaskbarHub-v$version-win-x64"
 $pkgDir = Join-Path $releaseRoot $pkgName

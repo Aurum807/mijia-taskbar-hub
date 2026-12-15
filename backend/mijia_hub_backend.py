@@ -66,7 +66,21 @@ IGNORED_DIR_EXES = {
     "uninstall.exe", "unins000.exe", "unitycrashhandler64.exe",
     "unitycrashhandler32.exe", "7za.exe", "7zg.exe",
     "qtwebengineprocess.exe", "crashreport.exe",
+    "launcher.exe", "gameloader.exe", "updater.exe", "update.exe",
+    "patcher.exe", "setup.exe", "bootstrap.exe", "hyp.exe",
+    "hypergryphlauncher.exe", "ace-service64.exe", "ace-setup64.exe",
+    "ace-tray.exe", "beservice.exe", "easyanticheat_eos.exe",
 }
+
+
+def _is_ignored_dir_exe(exe_name: str) -> bool:
+    low = exe_name.lower()
+    if low in IGNORED_DIR_EXES:
+        return True
+    for kw in ("launcher", "updater", "unins", "crashhandler", "crashreport", "setup"):
+        if kw in low:
+            return True
+    return False
 
 logging.basicConfig(
     level=logging.INFO,
@@ -170,7 +184,7 @@ def _scan_dir_unique_exes(dir_path: str) -> set[str]:
                     dirs[:] = []
                 for fn in files:
                     low = fn.lower()
-                    if low.endswith(".exe") and low not in IGNORED_DIR_EXES and low not in GENERIC_EXE_NAMES:
+                    if low.endswith(".exe") and (not _is_ignored_dir_exe(low)) and low not in GENERIC_EXE_NAMES:
                         exes.add(low)
     except Exception:
         pass
@@ -233,7 +247,7 @@ def detect_linked_games(rules: list[dict]) -> list[str]:
                         # 管理员/反作弊保护进程无法读取路径，或用户移动了游戏目录导致原路径失效时，按专属 exe 名兜底匹配
                         matched_names.append(name)
                 else:
-                    if exe_name in IGNORED_DIR_EXES:
+                    if _is_ignored_dir_exe(exe_name):
                         continue
                     p = _get_norm_proc_path()
                     if p and (p.startswith(norm + "\\") or p == norm):

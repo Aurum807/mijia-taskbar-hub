@@ -2417,7 +2417,7 @@ namespace MijiaTaskbarOverlay
             {
                 using (var fbd = new FolderBrowserDialog())
                 {
-                    fbd.Description = "选择游戏安装目录（将自动联动该目录下的主程序与启动器）";
+                    fbd.Description = "选择游戏安装目录（将自动联动该目录下的游戏本体，自动忽略启动器）";
                     if (fbd.ShowDialog() == DialogResult.OK)
                     {
                         _tbPath.Text = fbd.SelectedPath;
