@@ -12,11 +12,11 @@
 
 ![底栏多栏位上+下结构预览](assets/slots_preview.png)
 
-### 2. 首次运行 3 步引导向导
+### 2. 首次运行 4 步引导向导
 
-| ① 米家账号扫码登录（二维码已模糊处理） | ② 绑定设备与栏位上下行数据选择 | ③ 底栏位置预设与滑块微调 |
-| :---: | :---: | :---: |
-| ![第1步：扫码登录](assets/wizard_step1_qr.png) | ![第2步：绑定设备与数据选择](assets/wizard_step2_data.png) | ![第3步：底栏位置选择](assets/wizard_step3_pos.png) |
+| ① 米家账号扫码登录（二维码已模糊处理） | ② 绑定设备与栏位上下行数据选择 | ③ 底栏位置预设与滑块微调 | ④ 自定义右键菜单快捷操作（可选） |
+| :---: | :---: | :---: | :---: |
+| ![第1步：扫码登录](assets/wizard_step1_qr.png) | ![第2步：绑定设备与数据选择](assets/wizard_step2_data.png) | ![第3步：底栏位置选择](assets/wizard_step3_pos.png) | ![第4步：右键菜单快捷操作](assets/wizard_step4_menu.png) |
 
 ## 核心特性
 
@@ -35,7 +35,10 @@
     * `mijia_prop`：读取米家账号下任意已接入设备的可读取/可操控属性（支持从设备列表一键填入 DID）
     * `local_file`：定时读取本地 `.txt` 纯文本或 `.json` 文件（支持点路径如 `data.temp`）
     * `http_json`：定时请求任意 HTTP/JSON 接口并提取指定字段，自定义显示前后缀与刷新间隔
-* **首次运行 3 步引导向导**：首次启动自动依次打开 **① 米家 App 扫码登录页 → ② 绑定设备与栏位上下行数据选择页 → ③ 底栏位置预设与实时滑块微调页**。
+* **自定义右键菜单快捷操作（默认留空）**：
+  * 设置窗口新增 **「右键菜单快捷操作」** 标签页（也可直接从右键菜单打开），样式与栏位设置一致：支持勾选启用/禁用、自由增删（最多 10 项）、自定义菜单显示名称，并提供一键快捷方案（清空 / 净化器常用 / 插座开关）。
+  * 支持空气净化器档位与模式切换（最爱 6/3/2/1 档、睡眠、自动、开/关机）及智能插座开关控制（开启、关闭、切换开关）；**默认留空无快捷项**，保持右键菜单简洁无干扰。
+* **首次运行 4 步引导向导**：首次启动自动依次打开 **① 米家 App 扫码登录页 → ② 绑定设备与栏位上下行数据选择页 → ③ 底栏位置预设与实时滑块微调页 → ④ 自定义右键菜单快捷操作页（可选，默认留空）**。
 * **高稳定性与低资源占用**：
   * 功率 3 秒 / 空气净化器 6 秒 / 今日电量 15 分钟分频独立请求；
   * 严格按 `(did, siid, piid)` 精确匹配返回值，内置异常毛刺防抖，网络抖动时保留上一轮有效数据不闪烁；
@@ -54,7 +57,7 @@
 
 1. 前往 [Releases 页面](https://github.com/Aurum807/mijia-taskbar-hub/releases/latest) 下载最新的 `MijiaTaskbarHub-v*-win-x64.zip`。
 2. 解压到一个固定目录（如 `D:\Apps\MijiaTaskbarHub`），双击运行 **`一键安装.bat`**。
-3. 首次安装会弹出一次 UAC 提权确认（用于本机代码签名与部署到 `C:\Program Files\MijiaTaskbarHub`，之后每次开机静默自启不再弹 UAC），完成后自动启动并弹出 3 步引导向导。
+3. 首次安装会弹出一次 UAC 提权确认（用于本机代码签名与部署到 `C:\Program Files\MijiaTaskbarHub`，之后每次开机静默自启不再弹 UAC），完成后自动启动并弹出 4 步引导向导。
 
 ### 方式二：通过 Git 源码安装
 
@@ -66,12 +69,12 @@ cd mijia-taskbar-hub
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
-安装完成后运行 `C:\Program Files\MijiaTaskbarHub\MijiaTaskbarOverlay.exe`（或重启电脑自动启动），首次运行将自动弹出 3 步引导向导完成扫码登录与配置。
+安装完成后运行 `C:\Program Files\MijiaTaskbarHub\MijiaTaskbarOverlay.exe`（或重启电脑自动启动），首次运行将自动弹出 4 步引导向导完成扫码登录与配置。
 
 ## 日常交互
 
 * **左键按住**：沿任务栏水平拖动位置，松手自动记忆。
-* **右键任意位置**：弹出菜单，可立即刷新、自定义多栏上下行数据与数据源、快捷切换净化器档位、重新运行初始向导、管理可选的游戏联动或退出。
+* **右键任意位置**：弹出菜单，可立即刷新、自定义多栏上下行数据与数据源、自定义右键快捷操作（默认留空，按需添加设备控制项）、重新运行初始向导、管理可选的游戏联动或退出。
 * **个人配置目录**：`%LOCALAPPDATA%\MijiaTaskbarHub\`（含 `config.json`、`mijia_hub.log`，不会污染源码目录）。
 
 ## 可选进阶功能：游戏联动空气净化器散热
@@ -93,6 +96,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
 ```
 
 将自动停止前后端进程、删除 `C:\Program Files\MijiaTaskbarHub`、移除开机自启快捷方式及本机自签名证书。
+
+## 更新日志
+
+详细版本变更记录请查看 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 致谢
 

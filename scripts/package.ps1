@@ -1,7 +1,7 @@
 ﻿$ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$version = "2.2.3"
+$version = "2.3.0"
 $releaseRoot = Join-Path $repoRoot "release"
 $pkgName = "MijiaTaskbarHub-v$version-win-x64"
 $pkgDir = Join-Path $releaseRoot $pkgName
@@ -23,6 +23,7 @@ Copy-Item (Join-Path $repoRoot "overlay\app.ico") (Join-Path $pkgDir "overlay\")
 Copy-Item (Join-Path $repoRoot "scripts\install.ps1") (Join-Path $pkgDir "scripts\")
 Copy-Item (Join-Path $repoRoot "scripts\uninstall.ps1") (Join-Path $pkgDir "scripts\")
 Copy-Item (Join-Path $repoRoot "requirements.txt") (Join-Path $pkgDir "requirements.txt")
+Copy-Item (Join-Path $repoRoot "CHANGELOG.md") (Join-Path $pkgDir "CHANGELOG.md")
 Copy-Item (Join-Path $repoRoot "LICENSE") (Join-Path $pkgDir "LICENSE")
 
 # 一键安装批处理（解压到固定目录后双击运行，自动 UAC 提权并启动）
@@ -46,7 +47,7 @@ echo.
 echo 安装完成！正在启动米家底栏状态组件...
 start "" explorer.exe "C:\Program Files\MijiaTaskbarHub\MijiaTaskbarOverlay.exe"
 echo.
-echo 首次运行将自动弹出 3 步引导向导（扫码登录 -> 选择数据 -> 调整位置）。
+echo 首次运行将自动弹出 4 步引导向导（扫码登录 -> 选择数据 -> 调整位置 -> 右键快捷操作）。
 timeout /t 3 >nul
 "@
 Set-Content -Path (Join-Path $pkgDir "一键安装.bat") -Value $installBat -Encoding UTF8
@@ -68,12 +69,12 @@ Mijia Taskbar Hub v$version — 米家 Windows 11 底栏实时数据显示
 1. 确保电脑已安装 Python 3.10+（勾选 Add Python to PATH）。
 2. 将本压缩包解压到一个固定目录（例如 D:\Apps\MijiaTaskbarHub，安装后请勿删除该目录）。
 3. 双击运行「一键安装.bat」，在弹出的 UAC 提示中点「是」。
-4. 安装完成后会自动启动并弹出 3 步引导向导：
-   ① 米家 App 扫码登录 -> ② 绑定设备与配置多栏上下行数据 -> ③ 调整底栏位置。
+4. 安装完成后会自动启动并弹出 4 步引导向导：
+   ① 米家 App 扫码登录 -> ② 绑定设备与配置多栏上下行数据 -> ③ 调整底栏位置 -> ④ 自定义右键菜单快捷操作（默认留空，可跳过）。
 
 【日常交互】
 - 左键按住底栏文字：沿任务栏水平拖动，松手自动记忆。
-- 右键底栏任意位置：自定义 1~6 栏上下行数据、配置 3 路外部数据源、快捷切换净化器档位或管理可选游戏联动。
+- 右键底栏任意位置：自定义 1~6 栏上下行数据、配置 3 路外部数据源、自定义右键快捷操作或管理可选游戏联动。
 - 如需卸载：双击「一键卸载.bat」。
 
 项目主页：https://github.com/Aurum807/mijia-taskbar-hub

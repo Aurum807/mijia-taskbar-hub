@@ -57,6 +57,7 @@ DEFAULT_CONFIG = {
     "air_did": "",
     "slot_layouts": DEFAULT_SLOT_LAYOUTS,
     "custom_sources": DEFAULT_CUSTOM_SOURCES,
+    "quick_actions": [],
     "game_link_enabled": True,
     "game_active_fan_level": 6,
     "linked_games": [],
@@ -411,6 +412,7 @@ class MijiaBackendService:
         self.plug_req: list[dict] = []
         self.air_req: list[dict] = []
         self.prop_key_map: dict[tuple[str, int, int], str] = {}
+        self.plug_set_map: dict[str, dict] = {}
         self.air_set_map: dict[str, dict] = {}
         self.plug_stat_key = "11.1"
         self.sys_monitor = LocalSystemMonitor()
@@ -443,6 +445,8 @@ class MijiaBackendService:
             cfg["custom_sources"] = [dict(x) for x in DEFAULT_CUSTOM_SOURCES]
         if not isinstance(cfg.get("linked_games"), list):
             cfg["linked_games"] = []
+        if not isinstance(cfg.get("quick_actions"), list):
+            cfg["quick_actions"] = []
         self.config = cfg
 
     def _active_metric_keys(self) -> set[str]:
@@ -596,6 +600,7 @@ class MijiaBackendService:
         self.plug_req = []
         self.air_req = []
         self.prop_key_map = {}
+        self.plug_set_map = {}
         self.air_set_map = {}
 
         if plug_did:
@@ -612,6 +617,8 @@ class MijiaBackendService:
                             m = {"did": plug_did, **plug_dev.prop_list[pn].method}
                             self.plug_req.append(m)
                             self.prop_key_map[(plug_did, int(m["siid"]), int(m["piid"]))] = key_name
+                            if key_name == "plug_on":
+                                self.plug_set_map[key_name] = m
                             break
                 if "power-consumption" in plug_dev.prop_list:
                     pc = plug_dev.prop_list["power-consumption"].method
@@ -935,7 +942,7 @@ class MijiaBackendService:
                 if "air_on" in self.air_set_map:
                     props_to_set.append({**self.air_set_map["air_on"], "value": False})
             else:
-                if power_on is True and self.air_on is not True and "air_on" in self.air_set_map:
+                if power_on is True and (self.air_on is not True or (mode is None and fan_level is None)) and "air_on" in self.air_set_map:
                     props_to_set.append({**self.air_set_map["air_on"], "value": True})
                 if mode is not None and "air_mode" in self.air_set_map:
                     props_to_set.append({**self.air_set_map["air_mode"], "value": int(mode)})
@@ -952,6 +959,26 @@ class MijiaBackendService:
                 self.air_fan = int(fan_level)
             self.last_air_ts = time.monotonic()
             log.info("空气净化器已设置: on=%s, mode=%s, fan=%s", power_on, mode, fan_level)
+        self._write_state()
+
+    def set_plug(self, power_on: bool | None = None, toggle: bool = False):
+        with self.api_lock:
+            if not self._ensure_api_locked() or "plug_on" not in self.plug_set_map:
+                return
+            target_on = power_on
+            if toggle:
+                if self.plug_on is None and self.plug_req:
+                    try:
+                        res = self.api.get_devices_prop([dict(self.plug_set_map["plug_on"])])
+                        self._apply_prop_results(res)
+                    except Exception:
+                        pass
+                target_on = not bool(self.plug_on)
+            if target_on is None:
+                return
+            self.api.set_devices_prop([{**self.plug_set_map["plug_on"], "value": bool(target_on)}])
+            self.plug_on = bool(target_on)
+            log.info("智能插座已设置: on=%s", self.plug_on)
         self._write_state()
 
     def _restore_saved_air_state(self):
@@ -999,10 +1026,16 @@ class MijiaBackendService:
                     elif action == "set_air":
                         mode = cmd.get("mode")
                         fan = cmd.get("fan")
+                        power_on = cmd.get("power_on", True)
                         self.set_airpurifier(
                             mode=None if mode is None else int(mode),
                             fan_level=None if fan is None else int(fan),
-                            power_on=True,
+                            power_on=None if power_on is None else bool(power_on),
+                        )
+                    elif action == "set_plug":
+                        self.set_plug(
+                            power_on=cmd.get("power_on"),
+                            toggle=bool(cmd.get("toggle", False)),
                         )
                     elif action == "exit":
                         log.info("收到退出指令，米家数据后台正常退出")
@@ -1056,7 +1089,7 @@ class MijiaBackendService:
             self.stop_event.wait(timeout=GAME_POLL_SECONDS)
 
     def run(self):
-        log.info("米家纯数据后台 v2.1 启动 (数据目录=%s)", DATA_DIR)
+        log.info("米家纯数据后台 v2.3 启动 (数据目录=%s)", DATA_DIR)
         self._check_login_and_devices()
         threading.Thread(target=self._cmd_watcher_loop, daemon=True).start()
         threading.Thread(target=self._game_watcher_loop, daemon=True).start()

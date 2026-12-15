@@ -209,6 +209,64 @@ namespace MijiaTaskbarOverlay
         }
     }
 
+    internal static class QuickActionCatalog
+    {
+        public sealed class QuickActionOption
+        {
+            public string Key { get; set; }
+            public string Label { get; set; }
+            public string DefaultMenuText { get; set; }
+            public string CommandJson { get; set; }
+            public override string ToString() { return Label; }
+        }
+
+        public static readonly QuickActionOption[] Options = new[]
+        {
+            new QuickActionOption { Key = "air_fav_6",   Label = "[净化器] 最爱 6 档", DefaultMenuText = "净化器 -> 最爱 6档", CommandJson = "{\"action\":\"set_air\",\"mode\":2,\"fan\":6,\"power_on\":true}" },
+            new QuickActionOption { Key = "air_fav_3",   Label = "[净化器] 最爱 3 档", DefaultMenuText = "净化器 -> 最爱 3档", CommandJson = "{\"action\":\"set_air\",\"mode\":2,\"fan\":3,\"power_on\":true}" },
+            new QuickActionOption { Key = "air_fav_2",   Label = "[净化器] 最爱 2 档", DefaultMenuText = "净化器 -> 最爱 2档", CommandJson = "{\"action\":\"set_air\",\"mode\":2,\"fan\":2,\"power_on\":true}" },
+            new QuickActionOption { Key = "air_fav_1",   Label = "[净化器] 最爱 1 档", DefaultMenuText = "净化器 -> 最爱 1档", CommandJson = "{\"action\":\"set_air\",\"mode\":2,\"fan\":1,\"power_on\":true}" },
+            new QuickActionOption { Key = "air_sleep",   Label = "[净化器] 睡眠模式",  DefaultMenuText = "净化器 -> 睡眠模式", CommandJson = "{\"action\":\"set_air\",\"mode\":1,\"power_on\":true}" },
+            new QuickActionOption { Key = "air_auto",    Label = "[净化器] 自动模式",  DefaultMenuText = "净化器 -> 自动模式", CommandJson = "{\"action\":\"set_air\",\"mode\":0,\"power_on\":true}" },
+            new QuickActionOption { Key = "air_on",      Label = "[净化器] 开启电源",  DefaultMenuText = "净化器 -> 开机",     CommandJson = "{\"action\":\"set_air\",\"power_on\":true}" },
+            new QuickActionOption { Key = "air_off",     Label = "[净化器] 关闭电源",  DefaultMenuText = "净化器 -> 关机",     CommandJson = "{\"action\":\"set_air\",\"power_on\":false}" },
+            new QuickActionOption { Key = "plug_on",     Label = "[插座] 开启电源",    DefaultMenuText = "智能插座 -> 开启",   CommandJson = "{\"action\":\"set_plug\",\"power_on\":true}" },
+            new QuickActionOption { Key = "plug_off",    Label = "[插座] 关闭电源",    DefaultMenuText = "智能插座 -> 关闭",   CommandJson = "{\"action\":\"set_plug\",\"power_on\":false}" },
+            new QuickActionOption { Key = "plug_toggle", Label = "[插座] 切换开关",    DefaultMenuText = "智能插座 -> 切换开关", CommandJson = "{\"action\":\"set_plug\",\"toggle\":true}" },
+        };
+
+        public static QuickActionOption Find(string key)
+        {
+            foreach (var o in Options)
+            {
+                if (string.Equals(o.Key, key, StringComparison.OrdinalIgnoreCase)) return o;
+            }
+            return null;
+        }
+    }
+
+    internal sealed class QuickActionItem
+    {
+        public bool? enabled { get; set; }
+        public string action { get; set; }
+        public string label { get; set; }
+
+        public bool IsEnabled()
+        {
+            return !enabled.HasValue || enabled.Value;
+        }
+
+        public QuickActionItem Clone()
+        {
+            return new QuickActionItem
+            {
+                enabled = IsEnabled(),
+                action = string.IsNullOrEmpty(action) ? "air_fav_6" : action,
+                label = label ?? "",
+            };
+        }
+    }
+
     internal sealed class LinkedGameRule
     {
         public string name { get; set; }
@@ -225,6 +283,7 @@ namespace MijiaTaskbarOverlay
         public string air_did { get; set; }
         public List<SlotLayout> slot_layouts { get; set; }
         public List<CustomSourceConfig> custom_sources { get; set; }
+        public List<QuickActionItem> quick_actions { get; set; }
         public bool game_link_enabled { get; set; }
         public int game_active_fan_level { get; set; }
         public List<LinkedGameRule> linked_games { get; set; }
@@ -262,6 +321,7 @@ namespace MijiaTaskbarOverlay
                 air_did = "",
                 slot_layouts = CreateDefaultLayouts(),
                 custom_sources = CreateDefaultCustomSources(),
+                quick_actions = new List<QuickActionItem>(),
                 game_link_enabled = true,
                 game_active_fan_level = 6,
                 linked_games = new List<LinkedGameRule>(),
@@ -334,6 +394,17 @@ namespace MijiaTaskbarOverlay
                 normalizedCs.Add(cl);
             }
             custom_sources = normalizedCs;
+
+            if (quick_actions == null) quick_actions = new List<QuickActionItem>();
+            var normQuick = new List<QuickActionItem>();
+            for (int i = 0; i < quick_actions.Count && normQuick.Count < 10; i++)
+            {
+                var qa = quick_actions[i];
+                if (qa == null || string.IsNullOrEmpty(qa.action)) continue;
+                if (QuickActionCatalog.Find(qa.action) == null) continue;
+                normQuick.Add(qa.Clone());
+            }
+            quick_actions = normQuick;
 
             if (linked_games == null) linked_games = new List<LinkedGameRule>();
             if (game_active_fan_level < 1 || game_active_fan_level > 10) game_active_fan_level = 6;
@@ -1609,13 +1680,13 @@ namespace MijiaTaskbarOverlay
             }
         }
 
-        private void OpenSlotSettings()
+        private void OpenSlotSettings(int initialTab)
         {
             if (_dialogOpen) return;
             _dialogOpen = true;
             try
             {
-                using (var dlg = new SlotSettingsForm(this))
+                using (var dlg = new SlotSettingsForm(this, initialTab))
                 {
                     dlg.ShowDialog();
                 }
@@ -1670,15 +1741,14 @@ namespace MijiaTaskbarOverlay
             const uint CMD_CUSTOM_SLOTS = 102;
             const uint CMD_GAME_MANAGER = 103;
             const uint CMD_TOGGLE_GAME_LINK = 104;
-            const uint CMD_AIR_6 = 201;
-            const uint CMD_AIR_1 = 202;
-            const uint CMD_AIR_SLEEP = 203;
-            const uint CMD_AIR_AUTO = 204;
+            const uint CMD_CUSTOM_QUICK = 105;
             const uint CMD_WIZARD = 301;
             const uint CMD_RESET_POS = 302;
             const uint CMD_EXIT = 399;
+            const uint CMD_QUICK_BASE = 500;
 
             uint cmd = 0;
+            var quickCmdMap = new Dictionary<uint, string>();
             IntPtr hMenu = Native.CreatePopupMenu();
             try
             {
@@ -1700,19 +1770,35 @@ namespace MijiaTaskbarOverlay
 
                 Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_REFRESH, "立即刷新全部数据");
                 Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_CUSTOM_SLOTS, "自定义显示数据与数据源...");
+                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_CUSTOM_QUICK, "自定义右键快捷操作...");
                 Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_GAME_MANAGER, "联动游戏管理...");
                 uint gameFlag = Native.MF_STRING | (Config.game_link_enabled ? Native.MF_CHECKED : 0u);
                 Native.AppendMenu(hMenu, gameFlag, (UIntPtr)CMD_TOGGLE_GAME_LINK,
                     string.Format("启用游戏自动联动 ({0}档 / 关闭恢复原档)", Config.game_active_fan_level));
                 Native.AppendMenu(hMenu, Native.MF_SEPARATOR, UIntPtr.Zero, null);
 
-                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_AIR_6, "净化器 -> 最爱 6档");
-                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_AIR_1, "净化器 -> 最爱 1档");
-                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_AIR_SLEEP, "净化器 -> 睡眠模式");
-                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_AIR_AUTO, "净化器 -> 自动模式");
-                Native.AppendMenu(hMenu, Native.MF_SEPARATOR, UIntPtr.Zero, null);
+                if (Config.quick_actions != null && Config.quick_actions.Count > 0)
+                {
+                    uint qid = CMD_QUICK_BASE;
+                    int addedQuick = 0;
+                    foreach (var qa in Config.quick_actions)
+                    {
+                        if (qa == null || !qa.IsEnabled()) continue;
+                        var opt = QuickActionCatalog.Find(qa.action);
+                        if (opt == null) continue;
+                        string text = string.IsNullOrWhiteSpace(qa.label) ? opt.DefaultMenuText : qa.label.Trim();
+                        Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)qid, text);
+                        quickCmdMap[qid] = opt.CommandJson;
+                        qid++;
+                        addedQuick++;
+                    }
+                    if (addedQuick > 0)
+                    {
+                        Native.AppendMenu(hMenu, Native.MF_SEPARATOR, UIntPtr.Zero, null);
+                    }
+                }
 
-                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_WIZARD, "重新运行初始向导 (扫码 / 数据 / 位置)...");
+                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_WIZARD, "重新运行初始向导 (扫码 / 数据 / 位置 / 菜单)...");
                 Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_RESET_POS, "重置位置到底栏左侧");
                 Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_EXIT, "退出");
 
@@ -1731,18 +1817,20 @@ namespace MijiaTaskbarOverlay
                 _menuOpen = false;
             }
 
+            string quickCmdJson;
             if (cmd == CMD_REFRESH) SendCommand("{\"action\":\"refresh\"}");
-            else if (cmd == CMD_CUSTOM_SLOTS) OpenSlotSettings();
+            else if (cmd == CMD_CUSTOM_SLOTS) OpenSlotSettings(0);
+            else if (cmd == CMD_CUSTOM_QUICK) OpenSlotSettings(2);
             else if (cmd == CMD_GAME_MANAGER) OpenGameLinkManager();
             else if (cmd == CMD_TOGGLE_GAME_LINK)
             {
                 Config.game_link_enabled = !Config.game_link_enabled;
                 SaveConfigAndReloadBackend(true);
             }
-            else if (cmd == CMD_AIR_6) SendCommand("{\"action\":\"set_air\",\"mode\":2,\"fan\":6}");
-            else if (cmd == CMD_AIR_1) SendCommand("{\"action\":\"set_air\",\"mode\":2,\"fan\":1}");
-            else if (cmd == CMD_AIR_SLEEP) SendCommand("{\"action\":\"set_air\",\"mode\":1}");
-            else if (cmd == CMD_AIR_AUTO) SendCommand("{\"action\":\"set_air\",\"mode\":0}");
+            else if (quickCmdMap.TryGetValue(cmd, out quickCmdJson))
+            {
+                SendCommand(quickCmdJson);
+            }
             else if (cmd == CMD_WIZARD) OpenSetupWizard();
             else if (cmd == CMD_RESET_POS)
             {
@@ -1803,6 +1891,14 @@ namespace MijiaTaskbarOverlay
             public Button RemoveBtn;
         }
 
+        private sealed class QuickActionRowControls
+        {
+            public CheckBox Check;
+            public ComboBox Action;
+            public TextBox LabelBox;
+            public Button RemoveBtn;
+        }
+
         private readonly OverlayForm _owner;
         private readonly TabControl _tabs = new TabControl();
 
@@ -1832,10 +1928,16 @@ namespace MijiaTaskbarOverlay
         private int _currentCsIndex = 0;
         private bool _loadingCsUi = false;
 
-        public SlotSettingsForm(OverlayForm owner)
+        // Tab 3: 右键菜单快捷操作自定义
+        private readonly Panel _quickPanel = new Panel();
+        private readonly Button _btnAddQuick = new Button();
+        private readonly List<QuickActionItem> _editQuickActions = new List<QuickActionItem>();
+        private readonly List<QuickActionRowControls> _quickRows = new List<QuickActionRowControls>();
+
+        public SlotSettingsForm(OverlayForm owner, int initialTab)
         {
             _owner = owner;
-            Text = "自定义显示数据（上+下方案）与数据来源渠道";
+            Text = "设置 - 栏位数据、数据源与右键快捷操作";
             var appIcon = AppPaths.LoadAppIcon();
             if (appIcon != null) Icon = appIcon;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -1860,11 +1962,21 @@ namespace MijiaTaskbarOverlay
                 _editSources.Add(cs.Clone());
             }
 
+            if (_owner.Config.quick_actions != null)
+            {
+                foreach (var qa in _owner.Config.quick_actions)
+                {
+                    if (qa != null) _editQuickActions.Add(qa.Clone());
+                }
+            }
+
             _tabs.SetBounds(14, 12, 578, 404);
             var tabLayout = new TabPage("栏位上下行显示方案");
             var tabSources = new TabPage("自定义数据来源渠道 (1-3)");
+            var tabQuick = new TabPage("右键菜单快捷操作");
             _tabs.TabPages.Add(tabLayout);
             _tabs.TabPages.Add(tabSources);
+            _tabs.TabPages.Add(tabQuick);
             _tabs.SelectedIndexChanged += (s, e) =>
             {
                 if (_tabs.SelectedIndex == 0)
@@ -1873,11 +1985,22 @@ namespace MijiaTaskbarOverlay
                     SyncLayoutsFromUi();
                     RebuildSlotRows();
                 }
+                else if (_tabs.SelectedIndex == 2)
+                {
+                    SyncQuickActionsFromUi();
+                    RebuildQuickRows();
+                }
             };
             Controls.Add(_tabs);
 
             BuildLayoutTab(tabLayout);
             BuildSourcesTab(tabSources);
+            BuildQuickActionsTab(tabQuick);
+
+            if (initialTab >= 0 && initialTab < _tabs.TabPages.Count)
+            {
+                _tabs.SelectedIndex = initialTab;
+            }
 
             var btnRefreshDevs = new Button { Text = "刷新米家设备", Left = 16, Top = 426, Width = 112, Height = 32 };
             btnRefreshDevs.Click += (s, e) =>
@@ -1893,6 +2016,7 @@ namespace MijiaTaskbarOverlay
             {
                 SaveCurrentCsUi();
                 SyncLayoutsFromUi();
+                SyncQuickActionsFromUi();
                 var plugSel = _cbPlug.SelectedItem as MijiaDeviceItem;
                 var airSel = _cbAir.SelectedItem as MijiaDeviceItem;
                 _owner.Config.plug_did = plugSel != null ? plugSel.did : "";
@@ -1900,6 +2024,8 @@ namespace MijiaTaskbarOverlay
                 _owner.Config.slot_layouts = new List<SlotLayout>();
                 foreach (var sl in _editLayouts) _owner.Config.slot_layouts.Add(sl.Clone());
                 _owner.Config.custom_sources = _editSources;
+                _owner.Config.quick_actions = new List<QuickActionItem>();
+                foreach (var qa in _editQuickActions) _owner.Config.quick_actions.Add(qa.Clone());
                 _owner.SaveConfigAndReloadBackend(true);
                 DialogResult = DialogResult.OK;
                 Close();
@@ -2317,6 +2443,178 @@ namespace MijiaTaskbarOverlay
             cb.SelectedIndex = selIdx;
         }
 
+        private void BuildQuickActionsTab(TabPage page)
+        {
+            int y = 14;
+            page.Controls.Add(new Label { Text = "快捷方案：", Left = 14, Top = y + 5, AutoSize = true });
+
+            var btnClear = new Button { Text = "清空全部", Left = 102, Top = y, Width = 84, Height = 27 };
+            btnClear.Click += (s, e) =>
+            {
+                _editQuickActions.Clear();
+                RebuildQuickRows();
+            };
+            page.Controls.Add(btnClear);
+
+            var btnAirPreset = new Button { Text = "净化器常用 (4项)", Left = 192, Top = y, Width = 128, Height = 27 };
+            btnAirPreset.Click += (s, e) =>
+            {
+                _editQuickActions.Clear();
+                _editQuickActions.Add(new QuickActionItem { enabled = true, action = "air_fav_6", label = "" });
+                _editQuickActions.Add(new QuickActionItem { enabled = true, action = "air_fav_1", label = "" });
+                _editQuickActions.Add(new QuickActionItem { enabled = true, action = "air_sleep", label = "" });
+                _editQuickActions.Add(new QuickActionItem { enabled = true, action = "air_auto",  label = "" });
+                RebuildQuickRows();
+            };
+            page.Controls.Add(btnAirPreset);
+
+            var btnPlugPreset = new Button { Text = "插座开关 (2项)", Left = 326, Top = y, Width = 116, Height = 27 };
+            btnPlugPreset.Click += (s, e) =>
+            {
+                _editQuickActions.Clear();
+                _editQuickActions.Add(new QuickActionItem { enabled = true, action = "plug_on",  label = "" });
+                _editQuickActions.Add(new QuickActionItem { enabled = true, action = "plug_off", label = "" });
+                RebuildQuickRows();
+            };
+            page.Controls.Add(btnPlugPreset);
+
+            _btnAddQuick.Text = "+ 增加操作";
+            _btnAddQuick.SetBounds(454, y, 102, 27);
+            _btnAddQuick.Click += (s, e) =>
+            {
+                SyncQuickActionsFromUi();
+                if (_editQuickActions.Count >= 10) return;
+                _editQuickActions.Add(new QuickActionItem { enabled = true, action = "air_fav_6", label = "" });
+                RebuildQuickRows();
+            };
+            page.Controls.Add(_btnAddQuick);
+
+            y += 38;
+            page.Controls.Add(new Label { Text = "启用 / 项", Left = 14, Top = y, AutoSize = true, ForeColor = Color.DimGray });
+            page.Controls.Add(new Label { Text = "快捷操作内容", Left = 104, Top = y, AutoSize = true, ForeColor = Color.DimGray });
+            page.Controls.Add(new Label { Text = "自定义菜单名称（留空用默认）", Left = 312, Top = y, AutoSize = true, ForeColor = Color.DimGray });
+
+            y += 22;
+            _quickPanel.SetBounds(10, y, 550, 240);
+            _quickPanel.AutoScroll = true;
+            _quickPanel.BorderStyle = BorderStyle.FixedSingle;
+            page.Controls.Add(_quickPanel);
+
+            page.Controls.Add(new Label
+            {
+                Text = "提示：默认留空无快捷项，保持右键菜单简洁；可按需勾选启用或增删（最多 10 项）。",
+                Left = 14, Top = y + 246, Width = 544, Height = 34, ForeColor = Color.DimGray
+            });
+
+            RebuildQuickRows();
+        }
+
+        private void SyncQuickActionsFromUi()
+        {
+            if (_quickRows.Count == 0) return;
+            var updated = new List<QuickActionItem>();
+            for (int i = 0; i < _quickRows.Count; i++)
+            {
+                var r = _quickRows[i];
+                var opt = r.Action.SelectedItem as QuickActionCatalog.QuickActionOption;
+                updated.Add(new QuickActionItem
+                {
+                    enabled = r.Check.Checked,
+                    action = opt != null ? opt.Key : "air_fav_6",
+                    label = r.LabelBox.Text != null ? r.LabelBox.Text.Trim() : "",
+                });
+            }
+            _editQuickActions.Clear();
+            _editQuickActions.AddRange(updated);
+        }
+
+        private void RebuildQuickRows()
+        {
+            _quickPanel.SuspendLayout();
+            _quickPanel.Controls.Clear();
+            _quickRows.Clear();
+
+            if (_editQuickActions.Count == 0)
+            {
+                _quickPanel.Controls.Add(new Label
+                {
+                    Text = "当前未配置右键菜单快捷操作（默认留空）。\r\n点击上方「+ 增加操作」或快捷方案即可添加。",
+                    Left = 16, Top = 82, Width = 510, Height = 56,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    ForeColor = Color.Gray,
+                });
+            }
+            else
+            {
+                int y = 8;
+                for (int i = 0; i < _editQuickActions.Count; i++)
+                {
+                    int idx = i;
+                    var qa = _editQuickActions[i];
+
+                    var chk = new CheckBox
+                    {
+                        Text = string.Format("第 {0} 项", i + 1),
+                        Checked = qa.IsEnabled(),
+                        Left = 6, Top = y + 3, AutoSize = true,
+                    };
+
+                    var cbAct = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
+                    cbAct.SetBounds(86, y, 200, 26);
+                    foreach (var o in QuickActionCatalog.Options) cbAct.Items.Add(o);
+                    SelectQuickAction(cbAct, qa.action);
+
+                    var tbLbl = new TextBox { Text = qa.label ?? "", Enabled = chk.Checked };
+                    tbLbl.SetBounds(294, y, 200, 25);
+
+                    chk.CheckedChanged += (s, e) =>
+                    {
+                        cbAct.Enabled = chk.Checked;
+                        tbLbl.Enabled = chk.Checked;
+                    };
+
+                    var btnDel = new Button
+                    {
+                        Text = "×", Left = 500, Top = y - 1, Width = 26, Height = 26
+                    };
+                    btnDel.Click += (s, e) =>
+                    {
+                        SyncQuickActionsFromUi();
+                        if (idx >= 0 && idx < _editQuickActions.Count)
+                        {
+                            _editQuickActions.RemoveAt(idx);
+                            RebuildQuickRows();
+                        }
+                    };
+
+                    _quickPanel.Controls.Add(chk);
+                    _quickPanel.Controls.Add(cbAct);
+                    _quickPanel.Controls.Add(tbLbl);
+                    _quickPanel.Controls.Add(btnDel);
+
+                    _quickRows.Add(new QuickActionRowControls { Check = chk, Action = cbAct, LabelBox = tbLbl, RemoveBtn = btnDel });
+                    y += 38;
+                }
+            }
+
+            _btnAddQuick.Enabled = (_editQuickActions.Count < 10);
+            _quickPanel.ResumeLayout();
+        }
+
+        internal static void SelectQuickAction(ComboBox cb, string key)
+        {
+            for (int i = 0; i < cb.Items.Count; i++)
+            {
+                var opt = cb.Items[i] as QuickActionCatalog.QuickActionOption;
+                if (opt != null && string.Equals(opt.Key, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    cb.SelectedIndex = i;
+                    return;
+                }
+            }
+            if (cb.Items.Count > 0) cb.SelectedIndex = 0;
+        }
+
         internal static void SelectMetric(ComboBox cb, string key)
         {
             for (int i = 0; i < cb.Items.Count; i++)
@@ -2489,7 +2787,7 @@ namespace MijiaTaskbarOverlay
         }
     }
 
-    // ================= 3. 首次运行 3 步顺序引导向导 =================
+    // ================= 3. 首次运行 4 步顺序引导向导 =================
     internal sealed class SetupWizardForm : Form
     {
         private readonly OverlayForm _owner;
@@ -2499,6 +2797,7 @@ namespace MijiaTaskbarOverlay
         private readonly Panel _panelStep0 = new Panel();
         private readonly Panel _panelStep1 = new Panel();
         private readonly Panel _panelStep2 = new Panel();
+        private readonly Panel _panelStep3 = new Panel();
         private readonly Button _btnPrev = new Button();
         private readonly Button _btnNext = new Button();
 
@@ -2514,6 +2813,13 @@ namespace MijiaTaskbarOverlay
             public ComboBox Bottom;
         }
 
+        private sealed class WizQuickRow
+        {
+            public CheckBox Check;
+            public ComboBox Action;
+            public TextBox LabelBox;
+        }
+
         private readonly ComboBox _cbPlug = new ComboBox();
         private readonly ComboBox _cbAir = new ComboBox();
         private readonly Panel _wizSlotsPanel = new Panel();
@@ -2523,6 +2829,11 @@ namespace MijiaTaskbarOverlay
 
         private readonly TrackBar _tbPos = new TrackBar();
         private readonly Label _lblPosVal = new Label();
+
+        private readonly Panel _wizQuickPanel = new Panel();
+        private readonly Button _btnWizAddQuick = new Button();
+        private readonly List<QuickActionItem> _wizQuickActions = new List<QuickActionItem>();
+        private readonly List<WizQuickRow> _wizQuickRows = new List<WizQuickRow>();
 
         public SetupWizardForm(OverlayForm owner)
         {
@@ -2545,6 +2856,7 @@ namespace MijiaTaskbarOverlay
             InitStep0();
             InitStep1();
             InitStep2();
+            InitStep3();
 
             _btnPrev.SetBounds(316, 372, 95, 32);
             _btnPrev.Text = "上一步";
@@ -2752,10 +3064,177 @@ namespace MijiaTaskbarOverlay
 
             _panelStep2.Controls.Add(new Label
             {
-                Text = "提示：完成后可随时右键点击底栏文字自定义上下行显示、配置外部数据源、管理联动游戏或切换净化器档位。",
+                Text = "提示：位置可随时通过左键拖动底栏文字调整，点击「下一步」进入右键快捷操作自定义。",
                 Left = 10, Top = 222, Width = 488, Height = 44, ForeColor = Color.DimGray
             });
             Controls.Add(_panelStep2);
+        }
+
+        private void InitStep3()
+        {
+            _panelStep3.SetBounds(22, 54, 510, 306);
+            int y = 4;
+            _panelStep3.Controls.Add(new Label
+            {
+                Text = "自定义右键菜单中的快捷操作（默认留空，随时可在设置中修改）：",
+                Left = 4, Top = y + 2, AutoSize = true
+            });
+
+            y += 28;
+            _panelStep3.Controls.Add(new Label { Text = "快捷方案：", Left = 4, Top = y + 5, AutoSize = true });
+
+            var btnClear = new Button { Text = "清空", Left = 92, Top = y, Width = 58, Height = 26 };
+            btnClear.Click += (s, e) =>
+            {
+                _wizQuickActions.Clear();
+                RebuildWizQuickRows();
+            };
+            _panelStep3.Controls.Add(btnClear);
+
+            var btnAir = new Button { Text = "净化器常用", Left = 156, Top = y, Width = 96, Height = 26 };
+            btnAir.Click += (s, e) =>
+            {
+                _wizQuickActions.Clear();
+                _wizQuickActions.Add(new QuickActionItem { enabled = true, action = "air_fav_6", label = "" });
+                _wizQuickActions.Add(new QuickActionItem { enabled = true, action = "air_fav_1", label = "" });
+                _wizQuickActions.Add(new QuickActionItem { enabled = true, action = "air_sleep", label = "" });
+                _wizQuickActions.Add(new QuickActionItem { enabled = true, action = "air_auto",  label = "" });
+                RebuildWizQuickRows();
+            };
+            _panelStep3.Controls.Add(btnAir);
+
+            var btnPlug = new Button { Text = "插座开关", Left = 258, Top = y, Width = 84, Height = 26 };
+            btnPlug.Click += (s, e) =>
+            {
+                _wizQuickActions.Clear();
+                _wizQuickActions.Add(new QuickActionItem { enabled = true, action = "plug_on",  label = "" });
+                _wizQuickActions.Add(new QuickActionItem { enabled = true, action = "plug_off", label = "" });
+                RebuildWizQuickRows();
+            };
+            _panelStep3.Controls.Add(btnPlug);
+
+            _btnWizAddQuick.Text = "+ 增加操作";
+            _btnWizAddQuick.SetBounds(400, y, 102, 26);
+            _btnWizAddQuick.Click += (s, e) =>
+            {
+                SyncWizQuickActionsFromUi();
+                if (_wizQuickActions.Count >= 10) return;
+                _wizQuickActions.Add(new QuickActionItem { enabled = true, action = "air_fav_6", label = "" });
+                RebuildWizQuickRows();
+            };
+            _panelStep3.Controls.Add(_btnWizAddQuick);
+
+            y += 34;
+            _panelStep3.Controls.Add(new Label { Text = "启用/项", Left = 4, Top = y + 2, AutoSize = true, ForeColor = Color.DimGray });
+            _panelStep3.Controls.Add(new Label { Text = "快捷操作", Left = 92, Top = y + 2, AutoSize = true, ForeColor = Color.DimGray });
+            _panelStep3.Controls.Add(new Label { Text = "自定义名称（留空默认）", Left = 276, Top = y + 2, AutoSize = true, ForeColor = Color.DimGray });
+
+            y += 24;
+            _wizQuickPanel.SetBounds(2, y, 502, 166);
+            _wizQuickPanel.AutoScroll = true;
+            _wizQuickPanel.BorderStyle = BorderStyle.FixedSingle;
+            _panelStep3.Controls.Add(_wizQuickPanel);
+
+            if (_owner.Config.quick_actions != null)
+            {
+                foreach (var qa in _owner.Config.quick_actions)
+                {
+                    if (qa != null) _wizQuickActions.Add(qa.Clone());
+                }
+            }
+            RebuildWizQuickRows();
+
+            _panelStep3.Controls.Add(new Label
+            {
+                Text = "提示：默认留空；无需快捷操作可直接点击「完成并启动」跳过。",
+                Left = 4, Top = y + 174, AutoSize = true, ForeColor = Color.DimGray
+            });
+            Controls.Add(_panelStep3);
+        }
+
+        private void SyncWizQuickActionsFromUi()
+        {
+            if (_wizQuickRows.Count == 0) return;
+            var list = new List<QuickActionItem>();
+            foreach (var r in _wizQuickRows)
+            {
+                var opt = r.Action.SelectedItem as QuickActionCatalog.QuickActionOption;
+                list.Add(new QuickActionItem
+                {
+                    enabled = r.Check.Checked,
+                    action = opt != null ? opt.Key : "air_fav_6",
+                    label = r.LabelBox.Text != null ? r.LabelBox.Text.Trim() : "",
+                });
+            }
+            _wizQuickActions.Clear();
+            _wizQuickActions.AddRange(list);
+        }
+
+        private void RebuildWizQuickRows()
+        {
+            _wizQuickPanel.SuspendLayout();
+            _wizQuickPanel.Controls.Clear();
+            _wizQuickRows.Clear();
+
+            if (_wizQuickActions.Count == 0)
+            {
+                _wizQuickPanel.Controls.Add(new Label
+                {
+                    Text = "当前未配置右键快捷操作（默认留空）。\r\n可点击上方「+ 增加操作」或快捷方案添加，也可直接跳过。",
+                    Left = 14, Top = 54, Width = 470, Height = 52,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    ForeColor = Color.Gray,
+                });
+            }
+            else
+            {
+                int y = 8;
+                for (int i = 0; i < _wizQuickActions.Count; i++)
+                {
+                    int idx = i;
+                    var qa = _wizQuickActions[i];
+
+                    var chk = new CheckBox
+                    {
+                        Text = string.Format("第 {0} 项", i + 1),
+                        Checked = qa.IsEnabled(),
+                        Left = 6, Top = y + 3, AutoSize = true
+                    };
+
+                    var cbAct = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
+                    cbAct.SetBounds(90, y, 178, 26);
+                    foreach (var o in QuickActionCatalog.Options) cbAct.Items.Add(o);
+                    SlotSettingsForm.SelectQuickAction(cbAct, qa.action);
+
+                    var tbLbl = new TextBox { Text = qa.label ?? "", Enabled = chk.Checked };
+                    tbLbl.SetBounds(274, y, 180, 25);
+
+                    chk.CheckedChanged += (s, e) => { cbAct.Enabled = chk.Checked; tbLbl.Enabled = chk.Checked; };
+
+                    var btnDel = new Button
+                    {
+                        Text = "×", Left = 460, Top = y - 1, Width = 24, Height = 26
+                    };
+                    btnDel.Click += (s, e) =>
+                    {
+                        SyncWizQuickActionsFromUi();
+                        if (idx >= 0 && idx < _wizQuickActions.Count)
+                        {
+                            _wizQuickActions.RemoveAt(idx);
+                            RebuildWizQuickRows();
+                        }
+                    };
+
+                    _wizQuickPanel.Controls.Add(chk);
+                    _wizQuickPanel.Controls.Add(cbAct);
+                    _wizQuickPanel.Controls.Add(tbLbl);
+                    _wizQuickPanel.Controls.Add(btnDel);
+                    _wizQuickRows.Add(new WizQuickRow { Check = chk, Action = cbAct, LabelBox = tbLbl });
+                    y += 36;
+                }
+            }
+            _btnWizAddQuick.Enabled = (_wizQuickActions.Count < 10);
+            _wizQuickPanel.ResumeLayout();
         }
 
         private void SwitchStep(int target)
@@ -2764,11 +3243,12 @@ namespace MijiaTaskbarOverlay
             _panelStep0.Visible = (_step == 0);
             _panelStep1.Visible = (_step == 1);
             _panelStep2.Visible = (_step == 2);
+            _panelStep3.Visible = (_step == 3);
             _btnPrev.Visible = (_step > 0);
 
             if (_step == 0)
             {
-                _lblHeader.Text = "第 1 步 / 共 3 步：米家账号扫码登录";
+                _lblHeader.Text = "第 1 步 / 共 4 步：米家账号扫码登录";
                 _btnNext.Text = "下一步";
                 _qrPollTimer.Start();
                 _owner.ReadStateIfChanged();
@@ -2785,16 +3265,16 @@ namespace MijiaTaskbarOverlay
             else if (_step == 1)
             {
                 _qrPollTimer.Stop();
-                _lblHeader.Text = "第 2 步 / 共 3 步：选择绑定设备与栏位上下行数据";
+                _lblHeader.Text = "第 2 步 / 共 4 步：选择绑定设备与栏位上下行数据";
                 _btnNext.Text = "下一步";
                 _btnNext.Enabled = true;
                 LoadStep1Devices();
             }
-            else
+            else if (_step == 2)
             {
                 _qrPollTimer.Stop();
-                _lblHeader.Text = "第 3 步 / 共 3 步：选择底栏显示位置";
-                _btnNext.Text = "完成并启动";
+                _lblHeader.Text = "第 3 步 / 共 4 步：选择底栏显示位置";
+                _btnNext.Text = "下一步";
                 _btnNext.Enabled = true;
 
                 int maxOff = Math.Max(0, _owner.TbWidth - _owner.CalcWidth());
@@ -2802,6 +3282,13 @@ namespace MijiaTaskbarOverlay
                 _tbPos.Maximum = maxOff;
                 _tbPos.Value = Math.Max(0, Math.Min(maxOff, _owner.Config.offset_x));
                 _lblPosVal.Text = "X = " + _tbPos.Value + " px";
+            }
+            else
+            {
+                _qrPollTimer.Stop();
+                _lblHeader.Text = "第 4 步 / 共 4 步：自定义右键菜单快捷操作（可选）";
+                _btnNext.Text = "完成并启动";
+                _btnNext.Enabled = true;
             }
         }
 
@@ -2882,8 +3369,16 @@ namespace MijiaTaskbarOverlay
                 _owner.SaveConfigAndReloadBackend(true);
                 SwitchStep(2);
             }
+            else if (_step == 2)
+            {
+                _owner.SaveConfigAndReloadBackend(false);
+                SwitchStep(3);
+            }
             else
             {
+                SyncWizQuickActionsFromUi();
+                _owner.Config.quick_actions = new List<QuickActionItem>();
+                foreach (var qa in _wizQuickActions) _owner.Config.quick_actions.Add(qa.Clone());
                 _owner.Config.setup_completed = true;
                 _owner.SaveConfigAndReloadBackend(true);
                 DialogResult = DialogResult.OK;
