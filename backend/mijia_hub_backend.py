@@ -147,6 +147,37 @@ def get_process_path(pid: int) -> str:
         kernel32.CloseHandle(h_proc)
 
 
+GENERIC_EXE_NAMES = {
+    "launcher.exe", "games.exe", "game.exe", "setup.exe", "update.exe", "updater.exe",
+    "bootstrap.exe", "client.exe", "start.exe", "main.exe", "app.exe",
+}
+
+_DIR_EXE_CACHE: dict[str, tuple[float, set[str]]] = {}
+
+
+def _scan_dir_unique_exes(dir_path: str) -> set[str]:
+    now = time.monotonic()
+    cached = _DIR_EXE_CACHE.get(dir_path)
+    if cached and (now - cached[0]) < 300.0:
+        return cached[1]
+    exes: set[str] = set()
+    try:
+        if os.path.isdir(dir_path):
+            base_depth = dir_path.rstrip("\\/").count(os.sep)
+            for root, dirs, files in os.walk(dir_path):
+                cur_depth = root.rstrip("\\/").count(os.sep)
+                if cur_depth - base_depth >= 3:
+                    dirs[:] = []
+                for fn in files:
+                    low = fn.lower()
+                    if low.endswith(".exe") and low not in IGNORED_DIR_EXES and low not in GENERIC_EXE_NAMES:
+                        exes.add(low)
+    except Exception:
+        pass
+    _DIR_EXE_CACHE[dir_path] = (now, exes)
+    return exes
+
+
 def detect_linked_games(rules: list[dict]) -> list[str]:
     active_rules = [r for r in rules if r.get("enabled", True) and str(r.get("path", "")).strip()]
     if not active_rules:
@@ -160,7 +191,8 @@ def detect_linked_games(rules: list[dict]) -> list[str]:
         is_exe = norm.endswith(".exe")
         has_sep = ("\\" in norm) or ("/" in norm)
         base_exe = os.path.basename(norm) if is_exe else ""
-        parsed_rules.append((name, norm, is_exe, has_sep, base_exe))
+        dir_exes = set() if is_exe else _scan_dir_unique_exes(norm)
+        parsed_rules.append((name, norm, is_exe, has_sep, base_exe, dir_exes))
 
     matched_names: list[str] = []
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
@@ -178,7 +210,14 @@ def detect_linked_games(rules: list[dict]) -> list[str]:
             pid = entry.th32ProcessID
             proc_path_cache: str | None = None
 
-            for name, norm, is_exe, has_sep, base_exe in parsed_rules:
+            def _get_norm_proc_path() -> str:
+                nonlocal proc_path_cache
+                if proc_path_cache is None:
+                    raw_p = get_process_path(pid) if pid else ""
+                    proc_path_cache = os.path.normpath(raw_p).lower() if raw_p else ""
+                return proc_path_cache
+
+            for name, norm, is_exe, has_sep, base_exe, dir_exes in parsed_rules:
                 if name in matched_names:
                     continue
                 if is_exe:
@@ -187,18 +226,20 @@ def detect_linked_games(rules: list[dict]) -> list[str]:
                     if not has_sep:
                         matched_names.append(name)
                         continue
-                    if proc_path_cache is None:
-                        proc_path_cache = os.path.normpath(get_process_path(pid)).lower() if pid else ""
-                    if proc_path_cache == norm:
+                    p = _get_norm_proc_path()
+                    if p == norm:
                         matched_names.append(name)
-                    elif (not proc_path_cache) and base_exe not in ("launcher.exe", "games.exe", "game.exe"):
+                    elif (not p or not os.path.exists(norm)) and base_exe not in GENERIC_EXE_NAMES:
+                        # 管理员/反作弊保护进程无法读取路径，或用户移动了游戏目录导致原路径失效时，按专属 exe 名兜底匹配
                         matched_names.append(name)
                 else:
                     if exe_name in IGNORED_DIR_EXES:
                         continue
-                    if proc_path_cache is None:
-                        proc_path_cache = os.path.normpath(get_process_path(pid)).lower() if pid else ""
-                    if proc_path_cache and (proc_path_cache.startswith(norm + "\\") or proc_path_cache == norm):
+                    p = _get_norm_proc_path()
+                    if p and (p.startswith(norm + "\\") or p == norm):
+                        matched_names.append(name)
+                    elif (not p) and exe_name in dir_exes:
+                        # 目录下的游戏主程序受反作弊保护无法读路径时，按扫描到的专属 exe 名匹配
                         matched_names.append(name)
 
             if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
