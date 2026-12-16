@@ -60,6 +60,8 @@ DEFAULT_CONFIG = {
     "quick_actions": [],
     "game_link_enabled": True,
     "game_active_fan_level": 6,
+    "game_start_state": "fav_6",
+    "game_end_state": "restore",
     "linked_games": [],
 }
 
@@ -447,6 +449,12 @@ class MijiaBackendService:
             cfg["linked_games"] = []
         if not isinstance(cfg.get("quick_actions"), list):
             cfg["quick_actions"] = []
+        if not str(cfg.get("game_start_state", "")).strip():
+            fan_lv = int(cfg.get("game_active_fan_level", 6) or 6)
+            fan_lv = max(1, min(10, fan_lv))
+            cfg["game_start_state"] = f"fav_{fan_lv}"
+        if not str(cfg.get("game_end_state", "")).strip():
+            cfg["game_end_state"] = "restore"
         self.config = cfg
 
     def _active_metric_keys(self) -> set[str]:
@@ -981,6 +989,27 @@ class MijiaBackendService:
             log.info("智能插座已设置: on=%s", self.plug_on)
         self._write_state()
 
+    def _apply_air_state_key(self, state_key: str):
+        key = str(state_key or "").strip().lower()
+        if key == "restore":
+            self._restore_saved_air_state()
+        elif key == "none" or not key:
+            log.info("联动状态配置为保持不变，不执行切档")
+        elif key == "auto":
+            self.set_airpurifier(mode=0, power_on=True)
+        elif key == "sleep":
+            self.set_airpurifier(mode=1, power_on=True)
+        elif key == "off":
+            self.set_airpurifier(power_on=False)
+        elif key.startswith("fav_"):
+            try:
+                fan = max(1, min(10, int(key.split("_", 1)[1])))
+            except Exception:
+                fan = 6
+            self.set_airpurifier(mode=2, fan_level=fan, power_on=True)
+        else:
+            log.warning("未知的联动状态配置: %s", key)
+
     def _restore_saved_air_state(self):
         snap = self.saved_air_state
         self.saved_air_state = None
@@ -1065,13 +1094,13 @@ class MijiaBackendService:
                     if is_running:
                         inactive_since = None
                         if not was_active:
-                            target_fan = int(self.config.get("game_active_fan_level", 6))
+                            start_state = str(self.config.get("game_start_state", "fav_6")).strip() or "fav_6"
                             with self.api_lock:
                                 if self._ensure_api_locked():
                                     self.saved_air_state = self._snapshot_air_state_locked()
-                            log.info("检测到联动游戏启动 (%s)，记录打开前状态 %s -> 切至最爱 %d 档",
-                                     ", ".join(matches), self.saved_air_state, target_fan)
-                            self.set_airpurifier(mode=2, fan_level=target_fan, power_on=True)
+                            log.info("检测到联动游戏启动 (%s)，记录打开前状态 %s -> 切换至目标状态 [%s]",
+                                     ", ".join(matches), self.saved_air_state, start_state)
+                            self._apply_air_state_key(start_state)
                             was_active = True
                     else:
                         if was_active:
@@ -1079,7 +1108,9 @@ class MijiaBackendService:
                             if inactive_since is None:
                                 inactive_since = now
                             elif now - inactive_since >= GAME_CLOSE_DEBOUNCE_SECONDS:
-                                self._restore_saved_air_state()
+                                end_state = str(self.config.get("game_end_state", "restore")).strip() or "restore"
+                                log.info("联动游戏已全部关闭，执行联动后状态 [%s]", end_state)
+                                self._apply_air_state_key(end_state)
                                 was_active = False
                                 inactive_since = None
                 else:

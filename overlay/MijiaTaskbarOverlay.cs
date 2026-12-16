@@ -267,6 +267,77 @@ namespace MijiaTaskbarOverlay
         }
     }
 
+    internal static class GameStateCatalog
+    {
+        public sealed class StateOption
+        {
+            public string Key { get; set; }
+            public string Label { get; set; }
+            public string ShortLabel { get; set; }
+            public override string ToString() { return Label; }
+        }
+
+        public static readonly StateOption[] StartOptions = new[]
+        {
+            new StateOption { Key = "fav_6",  Label = "最爱 6 档（推荐散热）", ShortLabel = "最爱6档" },
+            new StateOption { Key = "fav_1",  Label = "最爱 1 档",             ShortLabel = "最爱1档" },
+            new StateOption { Key = "fav_2",  Label = "最爱 2 档",             ShortLabel = "最爱2档" },
+            new StateOption { Key = "fav_3",  Label = "最爱 3 档",             ShortLabel = "最爱3档" },
+            new StateOption { Key = "fav_4",  Label = "最爱 4 档",             ShortLabel = "最爱4档" },
+            new StateOption { Key = "fav_5",  Label = "最爱 5 档",             ShortLabel = "最爱5档" },
+            new StateOption { Key = "fav_7",  Label = "最爱 7 档",             ShortLabel = "最爱7档" },
+            new StateOption { Key = "fav_8",  Label = "最爱 8 档",             ShortLabel = "最爱8档" },
+            new StateOption { Key = "fav_9",  Label = "最爱 9 档",             ShortLabel = "最爱9档" },
+            new StateOption { Key = "fav_10", Label = "最爱 10 档（满速）",    ShortLabel = "最爱10档" },
+            new StateOption { Key = "auto",   Label = "自动模式",              ShortLabel = "自动" },
+            new StateOption { Key = "sleep",  Label = "睡眠模式",              ShortLabel = "睡眠" },
+            new StateOption { Key = "off",    Label = "关机",                  ShortLabel = "关机" },
+        };
+
+        public static readonly StateOption[] EndOptions = new[]
+        {
+            new StateOption { Key = "restore", Label = "恢复联动前状态（自动记忆）", ShortLabel = "恢复原状态" },
+            new StateOption { Key = "fav_1",   Label = "最爱 1 档",                 ShortLabel = "最爱1档" },
+            new StateOption { Key = "fav_2",   Label = "最爱 2 档",                 ShortLabel = "最爱2档" },
+            new StateOption { Key = "fav_3",   Label = "最爱 3 档",                 ShortLabel = "最爱3档" },
+            new StateOption { Key = "fav_4",   Label = "最爱 4 档",                 ShortLabel = "最爱4档" },
+            new StateOption { Key = "fav_5",   Label = "最爱 5 档",                 ShortLabel = "最爱5档" },
+            new StateOption { Key = "fav_6",   Label = "最爱 6 档",                 ShortLabel = "最爱6档" },
+            new StateOption { Key = "fav_7",   Label = "最爱 7 档",                 ShortLabel = "最爱7档" },
+            new StateOption { Key = "fav_8",   Label = "最爱 8 档",                 ShortLabel = "最爱8档" },
+            new StateOption { Key = "fav_9",   Label = "最爱 9 档",                 ShortLabel = "最爱9档" },
+            new StateOption { Key = "fav_10",  Label = "最爱 10 档",                ShortLabel = "最爱10档" },
+            new StateOption { Key = "sleep",   Label = "睡眠模式",                  ShortLabel = "睡眠" },
+            new StateOption { Key = "auto",    Label = "自动模式",                  ShortLabel = "自动" },
+            new StateOption { Key = "off",     Label = "关机",                      ShortLabel = "关机" },
+            new StateOption { Key = "none",    Label = "保持不变（不自动切换）",    ShortLabel = "保持不变" },
+        };
+
+        public static string FormatShort(string key, bool isEnd)
+        {
+            var list = isEnd ? EndOptions : StartOptions;
+            foreach (var o in list)
+            {
+                if (string.Equals(o.Key, key, StringComparison.OrdinalIgnoreCase)) return o.ShortLabel;
+            }
+            return isEnd ? "恢复原状态" : "最爱6档";
+        }
+
+        public static void Select(ComboBox cb, string key)
+        {
+            for (int i = 0; i < cb.Items.Count; i++)
+            {
+                var opt = cb.Items[i] as StateOption;
+                if (opt != null && string.Equals(opt.Key, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    cb.SelectedIndex = i;
+                    return;
+                }
+            }
+            if (cb.Items.Count > 0) cb.SelectedIndex = 0;
+        }
+    }
+
     internal sealed class LinkedGameRule
     {
         public string name { get; set; }
@@ -286,6 +357,8 @@ namespace MijiaTaskbarOverlay
         public List<QuickActionItem> quick_actions { get; set; }
         public bool game_link_enabled { get; set; }
         public int game_active_fan_level { get; set; }
+        public string game_start_state { get; set; }
+        public string game_end_state { get; set; }
         public List<LinkedGameRule> linked_games { get; set; }
 
         // 兼容旧版 v2.0 配置自动迁移
@@ -324,6 +397,8 @@ namespace MijiaTaskbarOverlay
                 quick_actions = new List<QuickActionItem>(),
                 game_link_enabled = true,
                 game_active_fan_level = 6,
+                game_start_state = "fav_6",
+                game_end_state = "restore",
                 linked_games = new List<LinkedGameRule>(),
             };
         }
@@ -408,6 +483,8 @@ namespace MijiaTaskbarOverlay
 
             if (linked_games == null) linked_games = new List<LinkedGameRule>();
             if (game_active_fan_level < 1 || game_active_fan_level > 10) game_active_fan_level = 6;
+            if (string.IsNullOrEmpty(game_start_state)) game_start_state = "fav_" + game_active_fan_level;
+            if (string.IsNullOrEmpty(game_end_state)) game_end_state = "restore";
             if (string.IsNullOrEmpty(position_preset)) position_preset = "left";
             if (plug_did == null) plug_did = "";
             if (air_did == null) air_did = "";
@@ -1774,7 +1851,9 @@ namespace MijiaTaskbarOverlay
                 Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_GAME_MANAGER, "联动游戏管理...");
                 uint gameFlag = Native.MF_STRING | (Config.game_link_enabled ? Native.MF_CHECKED : 0u);
                 Native.AppendMenu(hMenu, gameFlag, (UIntPtr)CMD_TOGGLE_GAME_LINK,
-                    string.Format("启用游戏自动联动 ({0}档 / 关闭恢复原档)", Config.game_active_fan_level));
+                    string.Format("启用游戏自动联动 (启动:{0} / 关闭:{1})",
+                        GameStateCatalog.FormatShort(Config.game_start_state, false),
+                        GameStateCatalog.FormatShort(Config.game_end_state, true)));
                 Native.AppendMenu(hMenu, Native.MF_SEPARATOR, UIntPtr.Zero, null);
 
                 if (Config.quick_actions != null && Config.quick_actions.Count > 0)
@@ -2140,10 +2219,21 @@ namespace MijiaTaskbarOverlay
             _editLayouts.AddRange(updated);
         }
 
+        internal static void ClearAndDisposePanel(Panel panel)
+        {
+            panel.AutoScrollPosition = new Point(0, 0);
+            while (panel.Controls.Count > 0)
+            {
+                Control c = panel.Controls[0];
+                panel.Controls.RemoveAt(0);
+                c.Dispose();
+            }
+        }
+
         private void RebuildSlotRows()
         {
             _slotsPanel.SuspendLayout();
-            _slotsPanel.Controls.Clear();
+            ClearAndDisposePanel(_slotsPanel);
             _slotRows.Clear();
 
             var opts = MetricCatalog.BuildOptionsWithCustomNames(_editSources);
@@ -2163,12 +2253,12 @@ namespace MijiaTaskbarOverlay
                 };
 
                 var cbT = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
-                cbT.SetBounds(86, y, 200, 26);
+                cbT.SetBounds(86, y, 192, 26);
                 foreach (var o in opts) cbT.Items.Add(o);
                 SelectMetric(cbT, sl.top);
 
                 var cbB = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
-                cbB.SetBounds(294, y, 200, 26);
+                cbB.SetBounds(284, y, 192, 26);
                 foreach (var o in opts) cbB.Items.Add(o);
                 SelectMetric(cbB, sl.bottom);
 
@@ -2181,20 +2271,24 @@ namespace MijiaTaskbarOverlay
                 var btnDel = new Button
                 {
                     Text = "×",
-                    Left = 500,
+                    Left = 482,
                     Top = y - 1,
-                    Width = 26,
+                    Width = 30,
                     Height = 26,
                     Enabled = _editLayouts.Count > 1,
                 };
                 btnDel.Click += (s, e) =>
                 {
-                    SyncLayoutsFromUi();
-                    if (_editLayouts.Count > 1 && idx >= 0 && idx < _editLayouts.Count)
+                    int removeIdx = idx;
+                    BeginInvoke(new Action(() =>
                     {
-                        _editLayouts.RemoveAt(idx);
-                        RebuildSlotRows();
-                    }
+                        SyncLayoutsFromUi();
+                        if (_editLayouts.Count > 1 && removeIdx >= 0 && removeIdx < _editLayouts.Count)
+                        {
+                            _editLayouts.RemoveAt(removeIdx);
+                            RebuildSlotRows();
+                        }
+                    }));
                 };
 
                 _slotsPanel.Controls.Add(chk);
@@ -2207,7 +2301,9 @@ namespace MijiaTaskbarOverlay
             }
 
             _btnAddSlot.Enabled = (_editLayouts.Count < 6);
-            _slotsPanel.ResumeLayout();
+            _slotsPanel.ResumeLayout(true);
+            _slotsPanel.PerformLayout();
+            _slotsPanel.Invalidate(true);
         }
 
         private void ApplyPresetLayouts(List<SlotLayout> preset)
@@ -2531,7 +2627,7 @@ namespace MijiaTaskbarOverlay
         private void RebuildQuickRows()
         {
             _quickPanel.SuspendLayout();
-            _quickPanel.Controls.Clear();
+            ClearAndDisposePanel(_quickPanel);
             _quickRows.Clear();
 
             if (_editQuickActions.Count == 0)
@@ -2560,12 +2656,12 @@ namespace MijiaTaskbarOverlay
                     };
 
                     var cbAct = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
-                    cbAct.SetBounds(86, y, 200, 26);
+                    cbAct.SetBounds(86, y, 192, 26);
                     foreach (var o in QuickActionCatalog.Options) cbAct.Items.Add(o);
                     SelectQuickAction(cbAct, qa.action);
 
                     var tbLbl = new TextBox { Text = qa.label ?? "", Enabled = chk.Checked };
-                    tbLbl.SetBounds(294, y, 200, 25);
+                    tbLbl.SetBounds(284, y, 192, 25);
 
                     chk.CheckedChanged += (s, e) =>
                     {
@@ -2575,16 +2671,20 @@ namespace MijiaTaskbarOverlay
 
                     var btnDel = new Button
                     {
-                        Text = "×", Left = 500, Top = y - 1, Width = 26, Height = 26
+                        Text = "×", Left = 482, Top = y - 1, Width = 30, Height = 26
                     };
                     btnDel.Click += (s, e) =>
                     {
-                        SyncQuickActionsFromUi();
-                        if (idx >= 0 && idx < _editQuickActions.Count)
+                        int removeIdx = idx;
+                        BeginInvoke(new Action(() =>
                         {
-                            _editQuickActions.RemoveAt(idx);
-                            RebuildQuickRows();
-                        }
+                            SyncQuickActionsFromUi();
+                            if (removeIdx >= 0 && removeIdx < _editQuickActions.Count)
+                            {
+                                _editQuickActions.RemoveAt(removeIdx);
+                                RebuildQuickRows();
+                            }
+                        }));
                     };
 
                     _quickPanel.Controls.Add(chk);
@@ -2598,7 +2698,9 @@ namespace MijiaTaskbarOverlay
             }
 
             _btnAddQuick.Enabled = (_editQuickActions.Count < 10);
-            _quickPanel.ResumeLayout();
+            _quickPanel.ResumeLayout(true);
+            _quickPanel.PerformLayout();
+            _quickPanel.Invalidate(true);
         }
 
         internal static void SelectQuickAction(ComboBox cb, string key)
@@ -2637,13 +2739,14 @@ namespace MijiaTaskbarOverlay
         private readonly ListView _lv = new ListView();
         private readonly TextBox _tbName = new TextBox();
         private readonly TextBox _tbPath = new TextBox();
-        private readonly NumericUpDown _numFan = new NumericUpDown();
+        private readonly ComboBox _cbStartState = new ComboBox();
+        private readonly ComboBox _cbEndState = new ComboBox();
         private readonly List<LinkedGameRule> _rules = new List<LinkedGameRule>();
 
         public GameLinkManagerForm(OverlayForm owner)
         {
             _owner = owner;
-            Text = "联动游戏管理（打开调高档位 · 关闭恢复打开前档位）";
+            Text = "联动游戏管理（自定义联动前/后净化器状态）";
             var appIcon = AppPaths.LoadAppIcon();
             if (appIcon != null) Icon = appIcon;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -2651,7 +2754,7 @@ namespace MijiaTaskbarOverlay
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = true;
-            Size = new Size(640, 440);
+            Size = new Size(640, 480);
             Font = new Font("Microsoft YaHei UI", 9f);
 
             foreach (var r in _owner.Config.linked_games)
@@ -2659,12 +2762,12 @@ namespace MijiaTaskbarOverlay
                 _rules.Add(new LinkedGameRule { name = r.name, path = r.path, enabled = r.enabled });
             }
 
-            _lv.SetBounds(18, 16, 588, 195);
+            _lv.SetBounds(18, 16, 588, 175);
             _lv.View = View.Details;
             _lv.CheckBoxes = true;
             _lv.FullRowSelect = true;
             _lv.GridLines = true;
-            _lv.Columns.Add("游戏/启动器名称", 170);
+            _lv.Columns.Add("游戏名称", 170);
             _lv.Columns.Add("进程文件 (.exe) 或目录路径", 395);
             _lv.ItemChecked += (s, e) =>
             {
@@ -2674,22 +2777,29 @@ namespace MijiaTaskbarOverlay
             Controls.Add(_lv);
             ReloadListView();
 
-            int y = 222;
-            Controls.Add(new Label { Text = "名称：", Left = 18, Top = y + 4, Width = 48 });
-            _tbName.SetBounds(68, y, 160, 26);
+            int y = 204;
+            Controls.Add(new Label { Text = "联动前状态（游戏启动切至）：", Left = 18, Top = y + 4, AutoSize = true });
+            _cbStartState.SetBounds(210, y, 396, 26);
+            _cbStartState.DropDownStyle = ComboBoxStyle.DropDownList;
+            foreach (var o in GameStateCatalog.StartOptions) _cbStartState.Items.Add(o);
+            GameStateCatalog.Select(_cbStartState, _owner.Config.game_start_state);
+            Controls.Add(_cbStartState);
+
+            y += 34;
+            Controls.Add(new Label { Text = "联动后状态（游戏关闭切至）：", Left = 18, Top = y + 4, AutoSize = true });
+            _cbEndState.SetBounds(210, y, 396, 26);
+            _cbEndState.DropDownStyle = ComboBoxStyle.DropDownList;
+            foreach (var o in GameStateCatalog.EndOptions) _cbEndState.Items.Add(o);
+            GameStateCatalog.Select(_cbEndState, _owner.Config.game_end_state);
+            Controls.Add(_cbEndState);
+
+            y += 38;
+            Controls.Add(new Label { Text = "名称：", Left = 18, Top = y + 4, AutoSize = true });
+            _tbName.SetBounds(68, y, 220, 26);
             Controls.Add(_tbName);
 
-            Controls.Add(new Label { Text = "目标档位(最爱)：", Left = 248, Top = y + 4, Width = 112 });
-            _numFan.SetBounds(362, y, 58, 26);
-            _numFan.Minimum = 1;
-            _numFan.Maximum = 10;
-            _numFan.Value = _owner.Config.game_active_fan_level;
-            Controls.Add(_numFan);
-
-            Controls.Add(new Label { Text = "档（关闭自动回原档）", Left = 426, Top = y + 4, Width = 175, ForeColor = Color.DimGray });
-
-            y += 36;
-            Controls.Add(new Label { Text = "路径：", Left = 18, Top = y + 4, Width = 48 });
+            y += 34;
+            Controls.Add(new Label { Text = "路径：", Left = 18, Top = y + 4, AutoSize = true });
             _tbPath.SetBounds(68, y, 368, 26);
             Controls.Add(_tbPath);
 
@@ -2698,7 +2808,7 @@ namespace MijiaTaskbarOverlay
             {
                 using (var ofd = new OpenFileDialog())
                 {
-                    ofd.Title = "选择游戏或启动器可执行文件 (.exe)";
+                    ofd.Title = "选择游戏可执行文件 (.exe)";
                     ofd.Filter = "可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*";
                     if (ofd.ShowDialog() == DialogResult.OK)
                     {
@@ -2726,7 +2836,7 @@ namespace MijiaTaskbarOverlay
             };
             Controls.Add(btnBrowseDir);
 
-            y += 40;
+            y += 38;
             var btnAdd = new Button { Text = "添加到联动列表", Left = 68, Top = y, Width = 128, Height = 30 };
             btnAdd.Click += (s, e) =>
             {
@@ -2758,12 +2868,21 @@ namespace MijiaTaskbarOverlay
             };
             Controls.Add(btnDel);
 
-            y += 46;
+            y += 42;
             var btnSave = new Button { Text = "保存并生效", Left = 406, Top = y, Width = 100, Height = 32 };
             btnSave.Click += (s, e) =>
             {
                 _owner.Config.linked_games = _rules;
-                _owner.Config.game_active_fan_level = (int)_numFan.Value;
+                var startOpt = _cbStartState.SelectedItem as GameStateCatalog.StateOption;
+                var endOpt = _cbEndState.SelectedItem as GameStateCatalog.StateOption;
+                _owner.Config.game_start_state = startOpt != null ? startOpt.Key : "fav_6";
+                _owner.Config.game_end_state = endOpt != null ? endOpt.Key : "restore";
+                if (_owner.Config.game_start_state.StartsWith("fav_"))
+                {
+                    int lv;
+                    if (int.TryParse(_owner.Config.game_start_state.Substring(4), out lv))
+                        _owner.Config.game_active_fan_level = lv;
+                }
                 _owner.SaveConfigAndReloadBackend(true);
                 DialogResult = DialogResult.OK;
                 Close();
@@ -2973,7 +3092,7 @@ namespace MijiaTaskbarOverlay
         private void RebuildWizSlotRows()
         {
             _wizSlotsPanel.SuspendLayout();
-            _wizSlotsPanel.Controls.Clear();
+            SlotSettingsForm.ClearAndDisposePanel(_wizSlotsPanel);
             _wizRows.Clear();
 
             var opts = MetricCatalog.BuildOptionsWithCustomNames(_owner.Config.custom_sources);
@@ -2991,12 +3110,12 @@ namespace MijiaTaskbarOverlay
                 };
 
                 var cbT = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
-                cbT.SetBounds(90, y, 178, 26);
+                cbT.SetBounds(86, y, 172, 26);
                 foreach (var o in opts) cbT.Items.Add(o);
                 SlotSettingsForm.SelectMetric(cbT, sl.top);
 
                 var cbB = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
-                cbB.SetBounds(274, y, 180, 26);
+                cbB.SetBounds(264, y, 174, 26);
                 foreach (var o in opts) cbB.Items.Add(o);
                 SlotSettingsForm.SelectMetric(cbB, sl.bottom);
 
@@ -3004,17 +3123,21 @@ namespace MijiaTaskbarOverlay
 
                 var btnDel = new Button
                 {
-                    Text = "×", Left = 460, Top = y - 1, Width = 24, Height = 26,
+                    Text = "×", Left = 444, Top = y - 1, Width = 28, Height = 26,
                     Enabled = _wizLayouts.Count > 1
                 };
                 btnDel.Click += (s, e) =>
                 {
-                    SyncWizLayoutsFromUi();
-                    if (_wizLayouts.Count > 1 && idx >= 0 && idx < _wizLayouts.Count)
+                    int removeIdx = idx;
+                    BeginInvoke(new Action(() =>
                     {
-                        _wizLayouts.RemoveAt(idx);
-                        RebuildWizSlotRows();
-                    }
+                        SyncWizLayoutsFromUi();
+                        if (_wizLayouts.Count > 1 && removeIdx >= 0 && removeIdx < _wizLayouts.Count)
+                        {
+                            _wizLayouts.RemoveAt(removeIdx);
+                            RebuildWizSlotRows();
+                        }
+                    }));
                 };
 
                 _wizSlotsPanel.Controls.Add(chk);
@@ -3025,7 +3148,9 @@ namespace MijiaTaskbarOverlay
                 y += 36;
             }
             _btnWizAddSlot.Enabled = (_wizLayouts.Count < 6);
-            _wizSlotsPanel.ResumeLayout();
+            _wizSlotsPanel.ResumeLayout(true);
+            _wizSlotsPanel.PerformLayout();
+            _wizSlotsPanel.Invalidate(true);
         }
 
         private void InitStep2()
@@ -3173,7 +3298,7 @@ namespace MijiaTaskbarOverlay
         private void RebuildWizQuickRows()
         {
             _wizQuickPanel.SuspendLayout();
-            _wizQuickPanel.Controls.Clear();
+            SlotSettingsForm.ClearAndDisposePanel(_wizQuickPanel);
             _wizQuickRows.Clear();
 
             if (_wizQuickActions.Count == 0)
@@ -3202,27 +3327,31 @@ namespace MijiaTaskbarOverlay
                     };
 
                     var cbAct = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = chk.Checked };
-                    cbAct.SetBounds(90, y, 178, 26);
+                    cbAct.SetBounds(86, y, 172, 26);
                     foreach (var o in QuickActionCatalog.Options) cbAct.Items.Add(o);
                     SlotSettingsForm.SelectQuickAction(cbAct, qa.action);
 
                     var tbLbl = new TextBox { Text = qa.label ?? "", Enabled = chk.Checked };
-                    tbLbl.SetBounds(274, y, 180, 25);
+                    tbLbl.SetBounds(264, y, 174, 25);
 
                     chk.CheckedChanged += (s, e) => { cbAct.Enabled = chk.Checked; tbLbl.Enabled = chk.Checked; };
 
                     var btnDel = new Button
                     {
-                        Text = "×", Left = 460, Top = y - 1, Width = 24, Height = 26
+                        Text = "×", Left = 444, Top = y - 1, Width = 28, Height = 26
                     };
                     btnDel.Click += (s, e) =>
                     {
-                        SyncWizQuickActionsFromUi();
-                        if (idx >= 0 && idx < _wizQuickActions.Count)
+                        int removeIdx = idx;
+                        BeginInvoke(new Action(() =>
                         {
-                            _wizQuickActions.RemoveAt(idx);
-                            RebuildWizQuickRows();
-                        }
+                            SyncWizQuickActionsFromUi();
+                            if (removeIdx >= 0 && removeIdx < _wizQuickActions.Count)
+                            {
+                                _wizQuickActions.RemoveAt(removeIdx);
+                                RebuildWizQuickRows();
+                            }
+                        }));
                     };
 
                     _wizQuickPanel.Controls.Add(chk);
@@ -3234,7 +3363,9 @@ namespace MijiaTaskbarOverlay
                 }
             }
             _btnWizAddQuick.Enabled = (_wizQuickActions.Count < 10);
-            _wizQuickPanel.ResumeLayout();
+            _wizQuickPanel.ResumeLayout(true);
+            _wizQuickPanel.PerformLayout();
+            _wizQuickPanel.Invalidate(true);
         }
 
         private void SwitchStep(int target)
