@@ -984,38 +984,54 @@ namespace MijiaTaskbarOverlay
             return Math.Max(wTop, wBot);
         }
 
+        private float GetHorizontalSizeFactor()
+        {
+            if (IsVerticalTaskbar || ScaleFactor <= 0.1f) return 1.0f;
+            float logH = TbHeight / ScaleFactor;
+            if (logH >= 45f) return 1.0f;
+            return Math.Max(0.62f, Math.Min(0.95f, logH / 48.0f));
+        }
+
+        private float GetVerticalSizeFactor()
+        {
+            if (!IsVerticalTaskbar || ScaleFactor <= 0.1f) return 1.0f;
+            float logW = TbWidth / ScaleFactor;
+            if (logW >= 58f) return 1.0f;
+            return Math.Max(0.66f, Math.Min(0.98f, logW / 58.0f));
+        }
+
         private int CalcSlotBaseHeight(SlotLayout layout)
         {
             if (layout == null || !layout.IsEnabled()) return 0;
             bool hasTop = !string.IsNullOrEmpty(layout.top) && layout.top != "none";
             bool hasBot = !string.IsNullOrEmpty(layout.bottom) && layout.bottom != "none";
             if (!hasTop && !hasBot) return 0;
-            return (hasTop && hasBot) ? 46 : 30;
+            return (hasTop && hasBot) ? 42 : 26;
         }
 
         internal int CalcWidth()
         {
-            if (IsVerticalTaskbar) return Math.Max(40, TbWidth);
+            if (IsVerticalTaskbar) return Math.Max(36, TbWidth);
             int totalBase = 0;
             foreach (var layout in Config.slot_layouts)
             {
                 totalBase += CalcSlotBaseWidth(layout);
             }
             if (totalBase <= 0) totalBase = 84;
-            return (int)Math.Round(totalBase * ScaleFactor);
+            return (int)Math.Round(totalBase * ScaleFactor * GetHorizontalSizeFactor());
         }
 
         internal int CalcHeight()
         {
-            if (!IsVerticalTaskbar) return Math.Max(32, TbHeight);
+            if (!IsVerticalTaskbar) return Math.Max(26, TbHeight);
             int totalBase = 0;
             foreach (var layout in Config.slot_layouts)
             {
                 totalBase += CalcSlotBaseHeight(layout);
             }
-            if (totalBase <= 0) totalBase = 48;
-            int h = (int)Math.Round(totalBase * ScaleFactor);
-            return Math.Max(32, Math.Min(Math.Max(32, TbHeight), h));
+            if (totalBase <= 0) totalBase = 42;
+            int h = (int)Math.Round(totalBase * ScaleFactor * GetVerticalSizeFactor());
+            return Math.Max(28, Math.Min(Math.Max(28, TbHeight), h));
         }
 
         internal int ClampOffsetX(int val)
@@ -1716,7 +1732,7 @@ namespace MijiaTaskbarOverlay
         private void DrawFittedLineVisual(Graphics g, LineVisual lv, float baseFontPx, float baseIconPx, float baseIconGap, int curX, int cw, float centerY, StringFormat sfCenter, StringFormat sfLeft, float sc2)
         {
             if (lv == null) return;
-            float maxTextW = Math.Max(20f, cw - 8f * sc2);
+            float maxTextW = Math.Max(16f, cw - 10f * sc2);
             float fontPx = baseFontPx;
             float iconPx = baseIconPx;
             float iconGap = baseIconGap;
@@ -1727,9 +1743,9 @@ namespace MijiaTaskbarOverlay
             if (neededW > maxTextW && neededW > 1f)
             {
                 float ratio = maxTextW / neededW;
-                fontPx = Math.Max(14f, fontPx * ratio);
-                iconPx = Math.Max(14f, iconPx * ratio);
-                iconGap = Math.Max(3f, iconGap * ratio);
+                fontPx = Math.Max(10f, fontPx * ratio);
+                iconPx = Math.Max(10f, iconPx * ratio);
+                iconGap = Math.Max(2f, iconGap * ratio);
                 font = GetFont(fontPx);
             }
             DrawLineVisual(g, lv, font, iconPx, iconGap, curX, cw, centerY, sfCenter, sfLeft);
@@ -1802,36 +1818,37 @@ namespace MijiaTaskbarOverlay
                 {
                     if (!vertical)
                     {
-                        Font f1 = GetFont(Math.Max(24f, 15.5f * sc2));
-                        Font f2 = GetFont(Math.Max(20f, 12.2f * sc2));
-                        float iconSize1 = Math.Max(26f, 15.5f * sc2);
-                        float iconSize2 = Math.Max(21f, 12.2f * sc2);
-                        float iconGap = Math.Max(6f, 4.5f * sc2);
+                        float hSizeFactor = GetHorizontalSizeFactor();
+                        float baseF1 = Math.Max(14f, 15.5f * sc2 * hSizeFactor);
+                        float baseF2 = Math.Max(12f, 12.2f * sc2 * hSizeFactor);
+                        float baseI1 = Math.Max(14f, 15.5f * sc2 * hSizeFactor);
+                        float baseI2 = Math.Max(12f, 12.2f * sc2 * hSizeFactor);
+                        float iconGap = Math.Max(3f, 4.5f * sc2 * hSizeFactor);
 
                         int curX = 0;
                         for (int i = 0; i < cols.Count; i++)
                         {
                             var col = cols[i];
-                            int cw = (i == cols.Count - 1) ? (w2 - curX) : col.WidthPx;
+                            int cw = (i == cols.Count - 1) ? (w2 - curX) : (int)Math.Round(col.WidthPx * hSizeFactor);
 
                             if (col.Top != null && col.Bottom != null)
                             {
-                                DrawLineVisual(g, col.Top, f1, iconSize1, iconGap, curX, cw, h2 * 0.31f, sf, sfLeft);
-                                DrawLineVisual(g, col.Bottom, f2, iconSize2, iconGap, curX, cw, h2 * 0.72f, sf, sfLeft);
+                                DrawFittedLineVisual(g, col.Top, baseF1, baseI1, iconGap, curX, cw, h2 * 0.31f, sf, sfLeft, sc2 * hSizeFactor);
+                                DrawFittedLineVisual(g, col.Bottom, baseF2, baseI2, iconGap, curX, cw, h2 * 0.72f, sf, sfLeft, sc2 * hSizeFactor);
                             }
                             else if (col.Top != null)
                             {
-                                DrawLineVisual(g, col.Top, f1, iconSize1, iconGap, curX, cw, h2 * 0.50f, sf, sfLeft);
+                                DrawFittedLineVisual(g, col.Top, baseF1, baseI1, iconGap, curX, cw, h2 * 0.50f, sf, sfLeft, sc2 * hSizeFactor);
                             }
                             else if (col.Bottom != null)
                             {
-                                DrawLineVisual(g, col.Bottom, f1, iconSize1, iconGap, curX, cw, h2 * 0.50f, sf, sfLeft);
+                                DrawFittedLineVisual(g, col.Bottom, baseF1, baseI1, iconGap, curX, cw, h2 * 0.50f, sf, sfLeft, sc2 * hSizeFactor);
                             }
 
                             if (i < cols.Count - 1)
                             {
                                 float sx = curX + cw;
-                                float py = 11f * sc2;
+                                float py = Math.Max(4f, 11f * sc2 * hSizeFactor);
                                 g.DrawLine(sepPen, sx, py, sx, h2 - py);
                             }
                             curX += cw;
@@ -1839,12 +1856,13 @@ namespace MijiaTaskbarOverlay
                     }
                     else
                     {
-                        // 左侧 / 右侧垂直任务栏：多栏位上下堆叠、水平细分隔线、窄栏自动缩放字号不截断
-                        float baseF1 = Math.Max(22f, 14.5f * sc2);
-                        float baseF2 = Math.Max(18f, 11.5f * sc2);
-                        float baseI1 = Math.Max(22f, 14.5f * sc2);
-                        float baseI2 = Math.Max(18f, 11.5f * sc2);
-                        float iconGap = Math.Max(5f, 3.8f * sc2);
+                        // 左侧 / 右侧垂直任务栏：整体下调一号字号并留足左右边距，小号/窄任务栏进一步自适应缩放
+                        float vSizeFactor = GetVerticalSizeFactor();
+                        float baseF1 = Math.Max(14f, 13.5f * sc2 * vSizeFactor);
+                        float baseF2 = Math.Max(12f, 10.5f * sc2 * vSizeFactor);
+                        float baseI1 = Math.Max(14f, 13.5f * sc2 * vSizeFactor);
+                        float baseI2 = Math.Max(12f, 10.5f * sc2 * vSizeFactor);
+                        float iconGap = Math.Max(3f, 3.2f * sc2 * vSizeFactor);
 
                         int sumH = 0;
                         foreach (var col in cols) sumH += Math.Max(1, col.HeightPx);
@@ -1858,16 +1876,16 @@ namespace MijiaTaskbarOverlay
 
                             if (col.Top != null && col.Bottom != null)
                             {
-                                DrawFittedLineVisual(g, col.Top, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.33f, sf, sfLeft, sc2);
-                                DrawFittedLineVisual(g, col.Bottom, baseF2, baseI2, iconGap, 0, w2, curY + rh * 0.72f, sf, sfLeft, sc2);
+                                DrawFittedLineVisual(g, col.Top, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.33f, sf, sfLeft, sc2 * vSizeFactor);
+                                DrawFittedLineVisual(g, col.Bottom, baseF2, baseI2, iconGap, 0, w2, curY + rh * 0.72f, sf, sfLeft, sc2 * vSizeFactor);
                             }
                             else if (col.Top != null)
                             {
-                                DrawFittedLineVisual(g, col.Top, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.50f, sf, sfLeft, sc2);
+                                DrawFittedLineVisual(g, col.Top, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.50f, sf, sfLeft, sc2 * vSizeFactor);
                             }
                             else if (col.Bottom != null)
                             {
-                                DrawFittedLineVisual(g, col.Bottom, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.50f, sf, sfLeft, sc2);
+                                DrawFittedLineVisual(g, col.Bottom, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.50f, sf, sfLeft, sc2 * vSizeFactor);
                             }
 
                             if (i < cols.Count - 1)
