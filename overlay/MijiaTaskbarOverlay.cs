@@ -349,6 +349,7 @@ namespace MijiaTaskbarOverlay
     {
         public bool setup_completed { get; set; }
         public int offset_x { get; set; }
+        public int offset_y { get; set; }
         public string position_preset { get; set; }
         public string plug_did { get; set; }
         public string air_did { get; set; }
@@ -389,6 +390,7 @@ namespace MijiaTaskbarOverlay
             {
                 setup_completed = false,
                 offset_x = 12,
+                offset_y = 12,
                 position_preset = "left",
                 plug_did = "",
                 air_did = "",
@@ -575,6 +577,9 @@ namespace MijiaTaskbarOverlay
         public const uint MF_SEPARATOR = 0x00000800;
 
         public const uint TPM_LEFTALIGN = 0x0000;
+        public const uint TPM_RIGHTALIGN = 0x0008;
+        public const uint TPM_TOPALIGN = 0x0000;
+        public const uint TPM_VCENTERALIGN = 0x0010;
         public const uint TPM_RIGHTBUTTON = 0x0002;
         public const uint TPM_BOTTOMALIGN = 0x0020;
         public const uint TPM_RETURNCMD = 0x0100;
@@ -714,6 +719,14 @@ namespace MijiaTaskbarOverlay
         public static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
     }
 
+    internal enum TaskbarEdge
+    {
+        Bottom,
+        Top,
+        Left,
+        Right,
+    }
+
     internal sealed class LineVisual
     {
         public string IconKind;
@@ -726,6 +739,7 @@ namespace MijiaTaskbarOverlay
         public LineVisual Top;
         public LineVisual Bottom;
         public int WidthPx;
+        public int HeightPx;
     }
 
     internal sealed class OverlayForm : Form
@@ -766,13 +780,18 @@ namespace MijiaTaskbarOverlay
         internal int TbTop { get; private set; }
         internal int TbWidth { get; private set; }
         internal int TbHeight { get; private set; }
+        internal TaskbarEdge TbEdge { get; private set; }
+        internal bool IsVerticalTaskbar { get { return TbEdge == TaskbarEdge.Left || TbEdge == TaskbarEdge.Right; } }
         internal float ScaleFactor { get; private set; }
 
         private int _widgetWidth = 256;
+        private int _widgetHeight = 48;
         private bool _hiddenForFullscreen;
         private bool _dragging;
         private int _dragStartCursorX;
         private int _dragStartOffsetX;
+        private int _dragStartCursorY;
+        private int _dragStartOffsetY;
         private bool _dialogOpen;
         private bool _menuOpen;
 
@@ -803,8 +822,10 @@ namespace MijiaTaskbarOverlay
             LoadMiSansFont();
             RefreshTaskbarGeometry();
             LoadConfig();
-            _widgetWidth = CalcWidth();
-            Bounds = new Rectangle(TbLeft + Config.offset_x, TbTop, _widgetWidth, TbHeight);
+            UpdateWidgetMetrics();
+            int initX, initY;
+            GetTargetWindowPos(out initX, out initY);
+            Bounds = new Rectangle(initX, initY, _widgetWidth, _widgetHeight);
 
             EnsureBackendRunning();
             ReadStateIfChanged();
@@ -868,6 +889,8 @@ namespace MijiaTaskbarOverlay
                 _dragging = true;
                 _dragStartCursorX = pt.X;
                 _dragStartOffsetX = Config.offset_x;
+                _dragStartCursorY = pt.Y;
+                _dragStartOffsetY = Config.offset_y;
                 Native.SetCapture(Handle);
                 return;
             }
@@ -875,13 +898,25 @@ namespace MijiaTaskbarOverlay
             {
                 Native.POINT pt;
                 Native.GetCursorPos(out pt);
-                int newX = _dragStartOffsetX + (pt.X - _dragStartCursorX);
-                newX = Math.Max(0, Math.Min(TbWidth - _widgetWidth, newX));
-                if (newX != Config.offset_x)
+                if (IsVerticalTaskbar)
                 {
-                    Config.offset_x = newX;
-                    Config.position_preset = "custom";
-                    Native.SetWindowPos(Handle, Native.HWND_TOPMOST, TbLeft + Config.offset_x, TbTop, _widgetWidth, TbHeight, Native.SWP_NOACTIVATE | Native.SWP_NOSIZE);
+                    int newY = ClampOffsetY(_dragStartOffsetY + (pt.Y - _dragStartCursorY));
+                    if (newY != Config.offset_y)
+                    {
+                        Config.offset_y = newY;
+                        Config.position_preset = "custom";
+                        Native.SetWindowPos(Handle, Native.HWND_TOPMOST, TbLeft, TbTop + Config.offset_y, _widgetWidth, _widgetHeight, Native.SWP_NOACTIVATE | Native.SWP_NOSIZE);
+                    }
+                }
+                else
+                {
+                    int newX = ClampOffsetX(_dragStartOffsetX + (pt.X - _dragStartCursorX));
+                    if (newX != Config.offset_x)
+                    {
+                        Config.offset_x = newX;
+                        Config.position_preset = "custom";
+                        Native.SetWindowPos(Handle, Native.HWND_TOPMOST, TbLeft + Config.offset_x, TbTop, _widgetWidth, _widgetHeight, Native.SWP_NOACTIVATE | Native.SWP_NOSIZE);
+                    }
                 }
                 return;
             }
@@ -949,8 +984,18 @@ namespace MijiaTaskbarOverlay
             return Math.Max(wTop, wBot);
         }
 
+        private int CalcSlotBaseHeight(SlotLayout layout)
+        {
+            if (layout == null || !layout.IsEnabled()) return 0;
+            bool hasTop = !string.IsNullOrEmpty(layout.top) && layout.top != "none";
+            bool hasBot = !string.IsNullOrEmpty(layout.bottom) && layout.bottom != "none";
+            if (!hasTop && !hasBot) return 0;
+            return (hasTop && hasBot) ? 46 : 30;
+        }
+
         internal int CalcWidth()
         {
+            if (IsVerticalTaskbar) return Math.Max(40, TbWidth);
             int totalBase = 0;
             foreach (var layout in Config.slot_layouts)
             {
@@ -960,13 +1005,63 @@ namespace MijiaTaskbarOverlay
             return (int)Math.Round(totalBase * ScaleFactor);
         }
 
-        internal void ApplyOffsetPreview(int offsetX, string preset)
+        internal int CalcHeight()
+        {
+            if (!IsVerticalTaskbar) return Math.Max(32, TbHeight);
+            int totalBase = 0;
+            foreach (var layout in Config.slot_layouts)
+            {
+                totalBase += CalcSlotBaseHeight(layout);
+            }
+            if (totalBase <= 0) totalBase = 48;
+            int h = (int)Math.Round(totalBase * ScaleFactor);
+            return Math.Max(32, Math.Min(Math.Max(32, TbHeight), h));
+        }
+
+        internal int ClampOffsetX(int val)
+        {
+            return Math.Max(0, Math.Min(Math.Max(0, TbWidth - _widgetWidth), val));
+        }
+
+        internal int ClampOffsetY(int val)
+        {
+            return Math.Max(0, Math.Min(Math.Max(0, TbHeight - _widgetHeight), val));
+        }
+
+        private void UpdateWidgetMetrics()
         {
             _widgetWidth = CalcWidth();
-            Config.offset_x = Math.Max(0, Math.Min(Math.Max(0, TbWidth - _widgetWidth), offsetX));
+            _widgetHeight = CalcHeight();
+            Config.offset_x = ClampOffsetX(Config.offset_x);
+            Config.offset_y = ClampOffsetY(Config.offset_y);
+        }
+
+        private void GetTargetWindowPos(out int x, out int y)
+        {
+            if (IsVerticalTaskbar)
+            {
+                x = TbLeft;
+                y = TbTop + ClampOffsetY(Config.offset_y);
+            }
+            else
+            {
+                x = TbLeft + ClampOffsetX(Config.offset_x);
+                y = TbTop;
+            }
+        }
+
+        internal void ApplyOffsetPreview(int offset, string preset)
+        {
+            UpdateWidgetMetrics();
+            if (IsVerticalTaskbar)
+                Config.offset_y = ClampOffsetY(offset);
+            else
+                Config.offset_x = ClampOffsetX(offset);
             if (!string.IsNullOrEmpty(preset)) Config.position_preset = preset;
             PaintLayered(true);
-            Native.SetWindowPos(Handle, Native.HWND_TOPMOST, TbLeft + Config.offset_x, TbTop, _widgetWidth, TbHeight, Native.SWP_NOACTIVATE | Native.SWP_NOSIZE);
+            int dstX, dstY;
+            GetTargetWindowPos(out dstX, out dstY);
+            Native.SetWindowPos(Handle, Native.HWND_TOPMOST, dstX, dstY, _widgetWidth, _widgetHeight, Native.SWP_NOACTIVATE);
         }
 
         private void LoadConfig()
@@ -995,9 +1090,14 @@ namespace MijiaTaskbarOverlay
             }
             catch { }
 
-            _widgetWidth = CalcWidth();
-            Config.offset_x = Math.Max(0, Math.Min(Math.Max(0, TbWidth - _widgetWidth), Config.offset_x));
+            UpdateWidgetMetrics();
             PaintLayered(true);
+            int dstX, dstY;
+            GetTargetWindowPos(out dstX, out dstY);
+            if (Handle != IntPtr.Zero)
+            {
+                Native.SetWindowPos(Handle, Native.HWND_TOPMOST, dstX, dstY, _widgetWidth, _widgetHeight, Native.SWP_NOACTIVATE);
+            }
             if (notifyBackend) SendCommand("{\"action\":\"reload_config\"}");
         }
 
@@ -1090,6 +1190,20 @@ namespace MijiaTaskbarOverlay
                         TbWidth = w;
                         TbHeight = h;
                         ScaleFactor = dpi / 96.0f;
+
+                        Native.RECT mon = GetTaskbarMonitorRect();
+                        if (h > w)
+                        {
+                            int tbCx = (r.Left + r.Right) / 2;
+                            int monCx = (mon.Left + mon.Right) / 2;
+                            TbEdge = (tbCx < monCx) ? TaskbarEdge.Left : TaskbarEdge.Right;
+                        }
+                        else
+                        {
+                            int tbCy = (r.Top + r.Bottom) / 2;
+                            int monCy = (mon.Top + mon.Bottom) / 2;
+                            TbEdge = (tbCy < monCy) ? TaskbarEdge.Top : TaskbarEdge.Bottom;
+                        }
                         return;
                     }
                 }
@@ -1102,6 +1216,7 @@ namespace MijiaTaskbarOverlay
             TbTop = sh - 48;
             TbWidth = sw;
             TbHeight = 48;
+            TbEdge = TaskbarEdge.Bottom;
             ScaleFactor = 1.0f;
         }
 
@@ -1173,7 +1288,11 @@ namespace MijiaTaskbarOverlay
             Native.RECT mon = GetTaskbarMonitorRect();
             int sw = mon.Right - mon.Left;
             int sh = mon.Bottom - mon.Top;
-            if (tbRect.Top >= mon.Bottom - 4 || tbRect.Bottom <= tbRect.Top) return true;
+            if (tbRect.Right <= tbRect.Left || tbRect.Bottom <= tbRect.Top) return true;
+            if (TbEdge == TaskbarEdge.Bottom && tbRect.Top >= mon.Bottom - 4) return true;
+            if (TbEdge == TaskbarEdge.Top && tbRect.Bottom <= mon.Top + 4) return true;
+            if (TbEdge == TaskbarEdge.Left && tbRect.Right <= mon.Left + 4) return true;
+            if (TbEdge == TaskbarEdge.Right && tbRect.Left >= mon.Right - 4) return true;
 
             if (IsScreenshotOverlayActive(sw, sh)) return true;
 
@@ -1250,12 +1369,13 @@ namespace MijiaTaskbarOverlay
             if (_tbHwnd == IntPtr.Zero || !Native.IsWindow(_tbHwnd) || (DateTime.UtcNow - _lastGeomCheckUtc).TotalSeconds >= 1.0)
             {
                 _lastGeomCheckUtc = DateTime.UtcNow;
-                int oldL = TbLeft, oldT = TbTop, oldH = TbHeight;
+                int oldL = TbLeft, oldT = TbTop, oldW = TbWidth, oldH = TbHeight;
+                TaskbarEdge oldEdge = TbEdge;
                 float oldS = ScaleFactor;
                 RefreshTaskbarGeometry();
-                if (oldL != TbLeft || oldT != TbTop || oldH != TbHeight || Math.Abs(oldS - ScaleFactor) > 0.01f)
+                if (oldL != TbLeft || oldT != TbTop || oldW != TbWidth || oldH != TbHeight || oldEdge != TbEdge || Math.Abs(oldS - ScaleFactor) > 0.01f)
                 {
-                    _widgetWidth = CalcWidth();
+                    UpdateWidgetMetrics();
                     PaintLayered(true);
                 }
             }
@@ -1270,22 +1390,24 @@ namespace MijiaTaskbarOverlay
             }
             else
             {
+                int dstX, dstY;
+                GetTargetWindowPos(out dstX, out dstY);
                 if (_hiddenForFullscreen)
                 {
                     Native.ShowWindow(Handle, Native.SW_SHOWNOACTIVATE);
                     _hiddenForFullscreen = false;
                     Native.SetWindowPos(
                         Handle, Native.HWND_TOPMOST,
-                        TbLeft + Config.offset_x, TbTop,
-                        _widgetWidth, TbHeight,
-                        Native.SWP_NOACTIVATE | Native.SWP_NOSIZE);
+                        dstX, dstY,
+                        _widgetWidth, _widgetHeight,
+                        Native.SWP_NOACTIVATE);
                 }
                 else if (IsBelowTaskbar())
                 {
                     Native.SetWindowPos(
                         Handle, Native.HWND_TOPMOST,
-                        TbLeft + Config.offset_x, TbTop,
-                        _widgetWidth, TbHeight,
+                        dstX, dstY,
+                        _widgetWidth, _widgetHeight,
                         Native.SWP_NOACTIVATE | Native.SWP_NOSIZE | Native.SWP_NOMOVE);
                 }
             }
@@ -1465,7 +1587,8 @@ namespace MijiaTaskbarOverlay
         private SlotVisual BuildSlotVisual(SlotLayout layout, bool light, float sc2)
         {
             int bw = CalcSlotBaseWidth(layout);
-            if (bw <= 0) return null;
+            int bh = CalcSlotBaseHeight(layout);
+            if (bw <= 0 || bh <= 0) return null;
             var top = BuildMetricLine(layout.top, true, light);
             var bot = BuildMetricLine(layout.bottom, false, light);
             if (top == null && bot == null) return null;
@@ -1474,6 +1597,7 @@ namespace MijiaTaskbarOverlay
                 Top = top,
                 Bottom = bot,
                 WidthPx = (int)Math.Round(bw * sc2),
+                HeightPx = (int)Math.Round(bh * sc2),
             };
         }
 
@@ -1589,13 +1713,36 @@ namespace MijiaTaskbarOverlay
             }
         }
 
+        private void DrawFittedLineVisual(Graphics g, LineVisual lv, float baseFontPx, float baseIconPx, float baseIconGap, int curX, int cw, float centerY, StringFormat sfCenter, StringFormat sfLeft, float sc2)
+        {
+            if (lv == null) return;
+            float maxTextW = Math.Max(20f, cw - 8f * sc2);
+            float fontPx = baseFontPx;
+            float iconPx = baseIconPx;
+            float iconGap = baseIconGap;
+
+            Font font = GetFont(fontPx);
+            SizeF sz = g.MeasureString(lv.Text, font, 400, StringFormat.GenericTypographic);
+            float neededW = string.IsNullOrEmpty(lv.IconKind) ? sz.Width : (iconPx + iconGap + sz.Width);
+            if (neededW > maxTextW && neededW > 1f)
+            {
+                float ratio = maxTextW / neededW;
+                fontPx = Math.Max(14f, fontPx * ratio);
+                iconPx = Math.Max(14f, iconPx * ratio);
+                iconGap = Math.Max(3f, iconGap * ratio);
+                font = GetFont(fontPx);
+            }
+            DrawLineVisual(g, lv, font, iconPx, iconGap, curX, cw, centerY, sfCenter, sfLeft);
+        }
+
         internal void PaintLayered(bool force)
         {
             if (Handle == IntPtr.Zero) return;
 
             bool light = IsLightTaskbar();
+            bool vertical = IsVerticalTaskbar;
             var sbKey = new StringBuilder();
-            sbKey.Append(light).Append('|');
+            sbKey.Append(light).Append('|').Append(TbEdge).Append('|');
             foreach (var sl in Config.slot_layouts) sbKey.Append(sl.IsEnabled() ? "1:" : "0:").Append(sl.top).Append('+').Append(sl.bottom).Append(',');
             sbKey.Append('|').Append(State.power.HasValue ? ((int)Math.Round(State.power.Value)).ToString() : "-");
             sbKey.Append('|').Append(State.plug_on).Append('|').Append(State.plug_temp);
@@ -1610,15 +1757,15 @@ namespace MijiaTaskbarOverlay
                 State.custom_values.TryGetValue("custom_2", out v); sbKey.Append('|').Append(v ?? "");
                 State.custom_values.TryGetValue("custom_3", out v); sbKey.Append('|').Append(v ?? "");
             }
-            sbKey.Append('|').Append(_widgetWidth).Append('|').Append(TbHeight);
+            sbKey.Append('|').Append(_widgetWidth).Append('|').Append(_widgetHeight);
 
             string renderKey = sbKey.ToString();
             if (!force && renderKey == _lastRenderKey) return;
             _lastRenderKey = renderKey;
 
             const int ss = 2;
-            int w2 = _widgetWidth * ss;
-            int h2 = TbHeight * ss;
+            int w2 = Math.Max(2, _widgetWidth * ss);
+            int h2 = Math.Max(2, _widgetHeight * ss);
             float sc2 = ScaleFactor * ss;
 
             using (var hiBmp = new Bitmap(w2, h2, PixelFormat.Format32bppPArgb))
@@ -1645,57 +1792,103 @@ namespace MijiaTaskbarOverlay
                         Top = new LineVisual { Text = "米家", TextColor = c },
                         Bottom = new LineVisual { Text = "右键设置", TextColor = c },
                         WidthPx = w2,
+                        HeightPx = h2,
                     });
                 }
-
-                Font f1 = GetFont(Math.Max(24f, 15.5f * sc2));
-                Font f2 = GetFont(Math.Max(20f, 12.2f * sc2));
-                float iconSize1 = Math.Max(26f, 15.5f * sc2);
-                float iconSize2 = Math.Max(21f, 12.2f * sc2);
-                float iconGap = Math.Max(6f, 4.5f * sc2);
 
                 using (var sf = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 using (var sfLeft = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
                 using (var sepPen = new Pen(sepColor, Math.Max(2f, sc2)))
                 {
-                    int curX = 0;
-                    for (int i = 0; i < cols.Count; i++)
+                    if (!vertical)
                     {
-                        var col = cols[i];
-                        int cw = (i == cols.Count - 1) ? (w2 - curX) : col.WidthPx;
+                        Font f1 = GetFont(Math.Max(24f, 15.5f * sc2));
+                        Font f2 = GetFont(Math.Max(20f, 12.2f * sc2));
+                        float iconSize1 = Math.Max(26f, 15.5f * sc2);
+                        float iconSize2 = Math.Max(21f, 12.2f * sc2);
+                        float iconGap = Math.Max(6f, 4.5f * sc2);
 
-                        if (col.Top != null && col.Bottom != null)
+                        int curX = 0;
+                        for (int i = 0; i < cols.Count; i++)
                         {
-                            DrawLineVisual(g, col.Top, f1, iconSize1, iconGap, curX, cw, h2 * 0.31f, sf, sfLeft);
-                            DrawLineVisual(g, col.Bottom, f2, iconSize2, iconGap, curX, cw, h2 * 0.72f, sf, sfLeft);
-                        }
-                        else if (col.Top != null)
-                        {
-                            DrawLineVisual(g, col.Top, f1, iconSize1, iconGap, curX, cw, h2 * 0.50f, sf, sfLeft);
-                        }
-                        else if (col.Bottom != null)
-                        {
-                            DrawLineVisual(g, col.Bottom, f1, iconSize1, iconGap, curX, cw, h2 * 0.50f, sf, sfLeft);
-                        }
+                            var col = cols[i];
+                            int cw = (i == cols.Count - 1) ? (w2 - curX) : col.WidthPx;
 
-                        if (i < cols.Count - 1)
-                        {
-                            float sx = curX + cw;
-                            float py = 11f * sc2;
-                            g.DrawLine(sepPen, sx, py, sx, h2 - py);
+                            if (col.Top != null && col.Bottom != null)
+                            {
+                                DrawLineVisual(g, col.Top, f1, iconSize1, iconGap, curX, cw, h2 * 0.31f, sf, sfLeft);
+                                DrawLineVisual(g, col.Bottom, f2, iconSize2, iconGap, curX, cw, h2 * 0.72f, sf, sfLeft);
+                            }
+                            else if (col.Top != null)
+                            {
+                                DrawLineVisual(g, col.Top, f1, iconSize1, iconGap, curX, cw, h2 * 0.50f, sf, sfLeft);
+                            }
+                            else if (col.Bottom != null)
+                            {
+                                DrawLineVisual(g, col.Bottom, f1, iconSize1, iconGap, curX, cw, h2 * 0.50f, sf, sfLeft);
+                            }
+
+                            if (i < cols.Count - 1)
+                            {
+                                float sx = curX + cw;
+                                float py = 11f * sc2;
+                                g.DrawLine(sepPen, sx, py, sx, h2 - py);
+                            }
+                            curX += cw;
                         }
-                        curX += cw;
+                    }
+                    else
+                    {
+                        // 左侧 / 右侧垂直任务栏：多栏位上下堆叠、水平细分隔线、窄栏自动缩放字号不截断
+                        float baseF1 = Math.Max(22f, 14.5f * sc2);
+                        float baseF2 = Math.Max(18f, 11.5f * sc2);
+                        float baseI1 = Math.Max(22f, 14.5f * sc2);
+                        float baseI2 = Math.Max(18f, 11.5f * sc2);
+                        float iconGap = Math.Max(5f, 3.8f * sc2);
+
+                        int sumH = 0;
+                        foreach (var col in cols) sumH += Math.Max(1, col.HeightPx);
+                        float hScale = (sumH > h2 && sumH > 0) ? ((float)h2 / sumH) : 1.0f;
+
+                        int curY = 0;
+                        for (int i = 0; i < cols.Count; i++)
+                        {
+                            var col = cols[i];
+                            int rh = (i == cols.Count - 1) ? (h2 - curY) : Math.Max(1, (int)Math.Round(col.HeightPx * hScale));
+
+                            if (col.Top != null && col.Bottom != null)
+                            {
+                                DrawFittedLineVisual(g, col.Top, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.33f, sf, sfLeft, sc2);
+                                DrawFittedLineVisual(g, col.Bottom, baseF2, baseI2, iconGap, 0, w2, curY + rh * 0.72f, sf, sfLeft, sc2);
+                            }
+                            else if (col.Top != null)
+                            {
+                                DrawFittedLineVisual(g, col.Top, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.50f, sf, sfLeft, sc2);
+                            }
+                            else if (col.Bottom != null)
+                            {
+                                DrawFittedLineVisual(g, col.Bottom, baseF1, baseI1, iconGap, 0, w2, curY + rh * 0.50f, sf, sfLeft, sc2);
+                            }
+
+                            if (i < cols.Count - 1)
+                            {
+                                float sy = curY + rh;
+                                float px = Math.Min(w2 * 0.16f, 10f * sc2);
+                                g.DrawLine(sepPen, px, sy, w2 - px, sy);
+                            }
+                            curY += rh;
+                        }
                     }
                 }
 
-                using (var bmp = new Bitmap(_widgetWidth, TbHeight, PixelFormat.Format32bppPArgb))
+                using (var bmp = new Bitmap(_widgetWidth, _widgetHeight, PixelFormat.Format32bppPArgb))
                 using (var gOut = Graphics.FromImage(bmp))
                 {
                     gOut.CompositingQuality = CompositingQuality.HighQuality;
                     gOut.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     gOut.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     gOut.Clear(Color.FromArgb(0, 0, 0, 0));
-                    gOut.DrawImage(hiBmp, 0, 0, _widgetWidth, TbHeight);
+                    gOut.DrawImage(hiBmp, 0, 0, _widgetWidth, _widgetHeight);
                     EnsureMinimumHitAlpha(bmp);
                     ApplyBitmapToLayeredWindow(bmp);
                 }
@@ -1736,9 +1929,11 @@ namespace MijiaTaskbarOverlay
                 hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
                 oldBitmap = Native.SelectObject(memDc, hBitmap);
 
+                int dstX, dstY;
+                GetTargetWindowPos(out dstX, out dstY);
                 var size = new Native.SIZE { cx = bmp.Width, cy = bmp.Height };
                 var srcPt = new Native.POINT { X = 0, Y = 0 };
-                var dstPt = new Native.POINT { X = TbLeft + Config.offset_x, Y = TbTop };
+                var dstPt = new Native.POINT { X = dstX, Y = dstY };
                 var blend = new Native.BLENDFUNCTION
                 {
                     BlendOp = Native.AC_SRC_OVER,
@@ -1839,6 +2034,11 @@ namespace MijiaTaskbarOverlay
                     ? ("运行中: " + string.Join(", ", State.active_games.ToArray()))
                     : string.Format("待机 ({0} 项已配置)", Config.linked_games.Count);
 
+                if (!State.logged_in)
+                {
+                    Native.AppendMenu(hMenu, Native.MF_STRING | Native.MF_GRAYED, UIntPtr.Zero,
+                        "⚠ 米家登录已失效，请点「立即刷新」或重新扫码");
+                }
                 Native.AppendMenu(hMenu, Native.MF_STRING | Native.MF_GRAYED, UIntPtr.Zero,
                     string.Format("功率 {0} | 今日 {1} | GPU {2}", pStr, kStr, gStr));
                 Native.AppendMenu(hMenu, Native.MF_STRING | Native.MF_GRAYED, UIntPtr.Zero,
@@ -1878,15 +2078,19 @@ namespace MijiaTaskbarOverlay
                 }
 
                 Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_WIZARD, "重新运行初始向导 (扫码 / 数据 / 位置 / 菜单)...");
-                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_RESET_POS, "重置位置到底栏左侧");
+                Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_RESET_POS, IsVerticalTaskbar ? "重置位置到侧边栏顶部" : "重置位置到任务栏左侧");
                 Native.AppendMenu(hMenu, Native.MF_STRING, (UIntPtr)CMD_EXIT, "退出");
 
                 Native.POINT pt;
                 Native.GetCursorPos(out pt);
                 Native.SetForegroundWindow(Handle);
+                uint alignFlags = Native.TPM_LEFTALIGN | Native.TPM_BOTTOMALIGN;
+                if (TbEdge == TaskbarEdge.Top) alignFlags = Native.TPM_LEFTALIGN | Native.TPM_TOPALIGN;
+                else if (TbEdge == TaskbarEdge.Left) alignFlags = Native.TPM_LEFTALIGN | Native.TPM_VCENTERALIGN;
+                else if (TbEdge == TaskbarEdge.Right) alignFlags = Native.TPM_RIGHTALIGN | Native.TPM_VCENTERALIGN;
                 cmd = Native.TrackPopupMenuEx(
                     hMenu,
-                    Native.TPM_RETURNCMD | Native.TPM_RIGHTBUTTON | Native.TPM_LEFTALIGN | Native.TPM_BOTTOMALIGN,
+                    Native.TPM_RETURNCMD | Native.TPM_RIGHTBUTTON | alignFlags,
                     pt.X, pt.Y, Handle, IntPtr.Zero);
                 Native.PostMessage(Handle, Native.WM_NULL, IntPtr.Zero, IntPtr.Zero);
             }
@@ -3155,26 +3359,29 @@ namespace MijiaTaskbarOverlay
 
         private void InitStep2()
         {
+            bool vert = _owner.IsVerticalTaskbar;
             _panelStep2.SetBounds(22, 54, 510, 306);
             _panelStep2.Controls.Add(new Label
             {
-                Text = "选择底栏预设位置，或拖动下方滑块实时微调（也支持直接左键拖动底栏文字）：",
+                Text = vert
+                    ? "当前检测到侧边任务栏，请选择预设位置或拖动下方滑块微调（也支持直接左键上下拖动）："
+                    : "选择任务栏预设位置，或拖动下方滑块实时微调（也支持直接左键拖动任务栏文字）：",
                 Left = 6, Top = 10, Width = 490, Height = 40
             });
 
-            var btnLeft = new Button { Text = "底栏左侧", Left = 10, Top = 62, Width = 148, Height = 36 };
+            var btnLeft = new Button { Text = vert ? "侧边栏顶部" : "任务栏左侧", Left = 10, Top = 62, Width = 148, Height = 36 };
             btnLeft.Click += (s, e) => SetPresetPosition("left");
             _panelStep2.Controls.Add(btnLeft);
 
-            var btnMidLeft = new Button { Text = "底栏中左", Left = 178, Top = 62, Width = 148, Height = 36 };
+            var btnMidLeft = new Button { Text = vert ? "侧边栏中部" : "任务栏中左", Left = 178, Top = 62, Width = 148, Height = 36 };
             btnMidLeft.Click += (s, e) => SetPresetPosition("center_left");
             _panelStep2.Controls.Add(btnMidLeft);
 
-            var btnRight = new Button { Text = "底栏右侧(时钟旁)", Left = 346, Top = 62, Width = 152, Height = 36 };
+            var btnRight = new Button { Text = vert ? "侧边栏底部(时钟旁)" : "任务栏右侧(时钟旁)", Left = 346, Top = 62, Width = 152, Height = 36 };
             btnRight.Click += (s, e) => SetPresetPosition("right");
             _panelStep2.Controls.Add(btnRight);
 
-            _panelStep2.Controls.Add(new Label { Text = "水平位置微调：", Left = 10, Top = 128, AutoSize = true });
+            _panelStep2.Controls.Add(new Label { Text = vert ? "垂直位置微调：" : "水平位置微调：", Left = 10, Top = 128, AutoSize = true });
             _lblPosVal.SetBounds(140, 128, 120, 22);
             _panelStep2.Controls.Add(_lblPosVal);
 
@@ -3182,14 +3389,14 @@ namespace MijiaTaskbarOverlay
             _tbPos.TickStyle = TickStyle.None;
             _tbPos.Scroll += (s, e) =>
             {
-                _lblPosVal.Text = "X = " + _tbPos.Value + " px";
+                _lblPosVal.Text = (_owner.IsVerticalTaskbar ? "Y = " : "X = ") + _tbPos.Value + " px";
                 _owner.ApplyOffsetPreview(_tbPos.Value, "custom");
             };
             _panelStep2.Controls.Add(_tbPos);
 
             _panelStep2.Controls.Add(new Label
             {
-                Text = "提示：位置可随时通过左键拖动底栏文字调整，点击「下一步」进入右键快捷操作自定义。",
+                Text = "提示：位置可随时通过左键拖动任务栏文字调整，点击「下一步」进入右键快捷操作自定义。",
                 Left = 10, Top = 222, Width = 488, Height = 44, ForeColor = Color.DimGray
             });
             Controls.Add(_panelStep2);
@@ -3404,15 +3611,19 @@ namespace MijiaTaskbarOverlay
             else if (_step == 2)
             {
                 _qrPollTimer.Stop();
-                _lblHeader.Text = "第 3 步 / 共 4 步：选择底栏显示位置";
+                _lblHeader.Text = "第 3 步 / 共 4 步：选择任务栏显示位置";
                 _btnNext.Text = "下一步";
                 _btnNext.Enabled = true;
 
-                int maxOff = Math.Max(0, _owner.TbWidth - _owner.CalcWidth());
+                bool vert = _owner.IsVerticalTaskbar;
+                int maxOff = vert
+                    ? Math.Max(0, _owner.TbHeight - _owner.CalcHeight())
+                    : Math.Max(0, _owner.TbWidth - _owner.CalcWidth());
+                int curOff = vert ? _owner.Config.offset_y : _owner.Config.offset_x;
                 _tbPos.Minimum = 0;
                 _tbPos.Maximum = maxOff;
-                _tbPos.Value = Math.Max(0, Math.Min(maxOff, _owner.Config.offset_x));
-                _lblPosVal.Text = "X = " + _tbPos.Value + " px";
+                _tbPos.Value = Math.Max(0, Math.Min(maxOff, curOff));
+                _lblPosVal.Text = (vert ? "Y = " : "X = ") + _tbPos.Value + " px";
             }
             else
             {
@@ -3466,8 +3677,27 @@ namespace MijiaTaskbarOverlay
 
         private void SetPresetPosition(string preset)
         {
+            if (_owner.IsVerticalTaskbar)
+            {
+                int h = _owner.CalcHeight();
+                int maxOff = Math.Max(0, _owner.TbHeight - h);
+                int targetY;
+                if (preset == "left")
+                    targetY = (int)Math.Round(12.0 * _owner.ScaleFactor);
+                else if (preset == "center_left")
+                    targetY = Math.Max(0, (int)Math.Round((_owner.TbHeight - h) * 0.48));
+                else
+                    targetY = Math.Max(0, _owner.TbHeight - h - (int)Math.Round(120.0 * _owner.ScaleFactor));
+
+                targetY = Math.Max(0, Math.Min(maxOff, targetY));
+                _tbPos.Value = targetY;
+                _lblPosVal.Text = "Y = " + targetY + " px";
+                _owner.ApplyOffsetPreview(targetY, preset);
+                return;
+            }
+
             int w = _owner.CalcWidth();
-            int maxOff = Math.Max(0, _owner.TbWidth - w);
+            int maxOffX = Math.Max(0, _owner.TbWidth - w);
             int targetX;
             if (preset == "left")
                 targetX = (int)Math.Round(12.0 * _owner.ScaleFactor);
@@ -3476,7 +3706,7 @@ namespace MijiaTaskbarOverlay
             else
                 targetX = Math.Max(0, _owner.TbWidth - w - (int)Math.Round(340.0 * _owner.ScaleFactor));
 
-            targetX = Math.Max(0, Math.Min(maxOff, targetX));
+            targetX = Math.Max(0, Math.Min(maxOffX, targetX));
             _tbPos.Value = targetX;
             _lblPosVal.Text = "X = " + targetX + " px";
             _owner.ApplyOffsetPreview(targetX, preset);

@@ -37,6 +37,7 @@ AIR_INTERVAL_SECONDS = 6
 DAILY_STATS_INTERVAL_SECONDS = 900
 GAME_POLL_SECONDS = 3
 GAME_CLOSE_DEBOUNCE_SECONDS = 6
+TOKEN_REFRESH_COOLDOWN_SECONDS = 60
 
 DEFAULT_SLOT_LAYOUTS = [
     {"enabled": True, "top": "mijia_plug_power", "bottom": "local_gpu_temp"},
@@ -52,6 +53,7 @@ DEFAULT_CUSTOM_SOURCES = [
 DEFAULT_CONFIG = {
     "setup_completed": False,
     "offset_x": 12,
+    "offset_y": 12,
     "position_preset": "left",
     "plug_did": "",
     "air_did": "",
@@ -407,6 +409,7 @@ class MijiaBackendService:
 
         self.last_air_ts = 0.0
         self.last_stats_ts = 0.0
+        self._last_refresh_attempt_ts = 0.0
 
         self.api: mijiaAPI | None = None
         self.bound_plug_did = ""
@@ -502,11 +505,44 @@ class MijiaBackendService:
         except Exception:
             pass
 
+    @staticmethod
+    def _is_auth_error(exc: Exception) -> bool:
+        msg = str(exc).lower()
+        return any(k in msg for k in ("auth error", "code: 3", "401", "token", "login", "unauthorized"))
+
+    def _try_refresh_token_locked(self, force: bool = False) -> bool:
+        now_mono = time.monotonic()
+        if (not force) and (now_mono - self._last_refresh_attempt_ts < TOKEN_REFRESH_COOLDOWN_SECONDS):
+            return False
+        self._last_refresh_attempt_ts = now_mono
+        try:
+            if self.api is None:
+                self.api = mijiaAPI()
+            if hasattr(self.api, "_available_cache"):
+                self.api._available_cache = None
+            if hasattr(self.api, "_available_cache_time"):
+                self.api._available_cache_time = 0
+            self.api._refresh_token()
+            if self.api.available:
+                self.logged_in = True
+                self.login_status = "success"
+                self.login_message = "已登录米家账号"
+                log.info("米家 Token 已过期，自动无感刷新成功")
+                return True
+        except Exception as e:
+            log.warning("米家 Token 自动刷新失败: %s", e)
+        self.logged_in = False
+        self.login_status = "expired"
+        self.login_message = "米家登录已过期，请右键重新扫码登录"
+        return False
+
     def _check_login_and_devices(self):
         with self.api_lock:
             try:
                 if self.api is None:
                     self.api = mijiaAPI()
+                if not self.api.available:
+                    self._try_refresh_token_locked(force=True)
                 self.logged_in = bool(self.api.available)
                 if self.logged_in:
                     self.login_status = "success"
@@ -594,9 +630,13 @@ class MijiaBackendService:
         if self.api is None:
             self.api = mijiaAPI()
         if not self.api.available:
-            self.logged_in = False
-            return False
+            if not self._try_refresh_token_locked(force=False):
+                self.logged_in = False
+                return False
         self.logged_in = True
+        if self.login_status != "waiting":
+            self.login_status = "success"
+            self.login_message = "已登录米家账号"
 
         plug_did = str(self.config.get("plug_did", "")).strip()
         air_did = str(self.config.get("air_did", "")).strip()
@@ -755,6 +795,16 @@ class MijiaBackendService:
                         changed = True
         return changed, got_valid
 
+    def _api_call_with_reauth_locked(self, fn):
+        try:
+            return fn()
+        except Exception as e:
+            if self._is_auth_error(e):
+                log.warning("米家接口认证失效 (%s)，正在自动刷新 Token 并重试...", e)
+                if self._try_refresh_token_locked(force=True):
+                    return fn()
+            raise
+
     def _fetch_today_kwh_locked(self) -> bool:
         plug_did = str(self.config.get("plug_did", "")).strip()
         if not plug_did:
@@ -763,14 +813,15 @@ class MijiaBackendService:
             now = int(time.time())
             today_dt = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
             today_start = int(today_dt.timestamp())
-            stats = self.api.get_statistics({
+            stat_req = {
                 "did": plug_did,
                 "key": self.plug_stat_key,
                 "data_type": "stat_day_v3",
                 "limit": 3,
                 "time_start": today_start - 86400,
                 "time_end": now,
-            })
+            }
+            stats = self._api_call_with_reauth_locked(lambda: self.api.get_statistics(stat_req))
             if isinstance(stats, list):
                 matched = None
                 for item in stats:
@@ -902,7 +953,9 @@ class MijiaBackendService:
 
             if need_plug and self.plug_req:
                 try:
-                    plug_res = self.api.get_devices_prop([dict(m) for m in self.plug_req])
+                    plug_res = self._api_call_with_reauth_locked(
+                        lambda: self.api.get_devices_prop([dict(m) for m in self.plug_req])
+                    )
                     c, ok = self._apply_prop_results(plug_res)
                     if c:
                         updated = True
@@ -910,12 +963,15 @@ class MijiaBackendService:
                         self.last_update = datetime.now().strftime("%H:%M:%S")
                 except Exception as e:
                     log.warning("拉取插座状态失败（保留上次数据）: %s", e)
-                    self.api = None
+                    if not self._is_auth_error(e):
+                        self.api = None
                     return updated
 
             if need_air and self.air_req and self.api is not None:
                 try:
-                    air_res = self.api.get_devices_prop([dict(m) for m in self.air_req])
+                    air_res = self._api_call_with_reauth_locked(
+                        lambda: self.api.get_devices_prop([dict(m) for m in self.air_req])
+                    )
                     c, ok = self._apply_prop_results(air_res)
                     if c:
                         updated = True
@@ -935,7 +991,9 @@ class MijiaBackendService:
         if not self.air_req or self.api is None:
             return None
         try:
-            res = self.api.get_devices_prop([dict(m) for m in self.air_req])
+            res = self._api_call_with_reauth_locked(
+                lambda: self.api.get_devices_prop([dict(m) for m in self.air_req])
+            )
             self._apply_prop_results(res)
         except Exception as e:
             log.warning("联动前读取净化器当前档位失败，使用缓存值: %s", e)
@@ -958,7 +1016,7 @@ class MijiaBackendService:
                     props_to_set.append({**self.air_set_map["air_fan"], "value": int(fan_level)})
             if not props_to_set:
                 return
-            self.api.set_devices_prop(props_to_set)
+            self._api_call_with_reauth_locked(lambda: self.api.set_devices_prop(props_to_set))
             if power_on is not None:
                 self.air_on = power_on
             if mode is not None:
@@ -977,14 +1035,18 @@ class MijiaBackendService:
             if toggle:
                 if self.plug_on is None and self.plug_req:
                     try:
-                        res = self.api.get_devices_prop([dict(self.plug_set_map["plug_on"])])
+                        res = self._api_call_with_reauth_locked(
+                            lambda: self.api.get_devices_prop([dict(self.plug_set_map["plug_on"])])
+                        )
                         self._apply_prop_results(res)
                     except Exception:
                         pass
                 target_on = not bool(self.plug_on)
             if target_on is None:
                 return
-            self.api.set_devices_prop([{**self.plug_set_map["plug_on"], "value": bool(target_on)}])
+            self._api_call_with_reauth_locked(
+                lambda: self.api.set_devices_prop([{**self.plug_set_map["plug_on"], "value": bool(target_on)}])
+            )
             self.plug_on = bool(target_on)
             log.info("智能插座已设置: on=%s", self.plug_on)
         self._write_state()
@@ -1034,6 +1096,7 @@ class MijiaBackendService:
                     cmd = json.loads(raw)
                     action = cmd.get("action")
                     if action == "refresh":
+                        self._last_refresh_attempt_ts = 0.0
                         self.last_air_ts = 0.0
                         self.last_stats_ts = 0.0
                         self.custom_last_ts.clear()
